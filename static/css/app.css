@@ -1,0 +1,105 @@
+[v-cloak] {
+  display: none;
+}
+
+html,
+body {
+  -webkit-tap-highlight-color: transparent;
+  -webkit-text-size-adjust: 100%;
+}
+
+/* 适配 iPhone 刘海 / 底部小横条 */
+main {
+  padding-bottom: calc(6rem + env(safe-area-inset-bottom, 0px));
+}
+header {
+  padding-top: env(safe-area-inset-top, 0px);
+}
+
+/* html5-qrcode 注入的 video 宽度自适应 */
+#reader {
+  width: 100%;
+  position: relative;
+}
+#reader video {
+  display: block;
+  width: 100% !important;
+  height: auto !important;
+  border-radius: 0.5rem;
+}
+#reader__scan_region img {
+  display: none;
+}
+
+/* 扫描线动效 */
+.scan-line {
+  position: absolute;
+  left: 10%;
+  right: 10%;
+  height: 2px;
+  background: linear-gradient(90deg, transparent, #4f46e5, transparent);
+  animation: scanmove 1.8s ease-in-out infinite;
+}
+@keyframes scanmove {
+  0% { top: 18%; }
+  50% { top: 78%; }
+  100% { top: 18%; }
+}
+
+/* toast 动画 */
+.toast-enter {
+  animation: toastin 0.2s ease-out;
+}
+@keyframes toastin {
+  from { opacity: 0; transform: translateY(-8px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+
+/* 图片识别用的容器：移出可视区但保留布局尺寸（display:none 会导致识别失败） */
+#reader-file {
+  position: fixed;
+  left: -9999px;
+  top: 0;
+  width: 300px;
+  height: 300px;
+  overflow: hidden;
+}
+
+/* toast 过渡 */
+.fade-enter-active,
+.fade-leave-active {
+  transition: opacity 0.2s ease;
+}
+.fade-enter-from,
+.fade-leave-to {
+  opacity: 0;
+}
+
+/* 卡片封面统一尺寸 */
+.cover-thumb {
+  width: 48px;
+  height: 66px;
+  object-fit: cover;
+  border-radius: 4px;
+  background: #e2e8f0;
+}
+
+/* 底部弹窗滑入动画 */
+.sheet-enter-active,
+.sheet-leave-active {
+  transition: opacity 0.2s ease;
+}
+.sheet-enter-from,
+.sheet-leave-to {
+  opacity: 0;
+}
+
+/* 隐藏的文件选择框（导入备份用） */
+.hidden-file {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  opacity: 0;
+  overflow: hidden;
+  pointer-events: none;
+}
