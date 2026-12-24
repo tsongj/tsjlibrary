@@ -12,7 +12,7 @@
     { key: 'subtitle', label: '副标题' },
     { key: 'author', label: '作者' },
     { key: 'publisher', label: '出版社' },
-    { key: 'publish_year', label: '出版年' },
+    { key: 'publish_year', label: '出版日期' },
     { key: 'pages', label: '页数' },
     { key: 'price', label: '定价' },
     { key: 'category', label: '分类' },
@@ -85,7 +85,7 @@
       subtitle: get('副标题'),
       author: get('作者'),
       publisher: get('出版社'),
-      publish_year: get('出版年'),
+      publish_year: get('出版日期') || get('出版年'),
       pages: num('页数'),
       price: num('定价'),
       category: get('分类'),
@@ -118,6 +118,17 @@
     const wb = XLSX.utils.book_new();
     XLSX.utils.book_append_sheet(wb, ws, '藏书清单');
     XLSX.writeFile(wb, '家庭藏书-' + stamp() + '.xlsx');
+    return books.length;
+  }
+
+  // 导出为 CSV（UTF-8 BOM，Excel 直接打开不乱码）
+  async function exportCsv() {
+    const books = await window.BookDB.all();
+    const rows = books.map(toRow);
+    const header = COLUMNS.map((c) => c.label);
+    const ws = XLSX.utils.json_to_sheet(rows, { header });
+    const csv = XLSX.utils.sheet_to_csv(ws);
+    download(new Blob(['\ufeff' + csv], { type: 'text/csv;charset=utf-8' }), '家庭藏书-' + stamp() + '.csv');
     return books.length;
   }
 
@@ -154,5 +165,5 @@
     return window.BookDB.importBooks(books, parsed.logs, !!replace);
   }
 
-  window.BookBackup = { exportExcel, exportJson, importFile, COLUMNS };
+  window.BookBackup = { exportExcel, exportCsv, exportJson, importFile, COLUMNS };
 })();

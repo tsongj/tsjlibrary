@@ -104,13 +104,17 @@
       return db.books.delete(id);
     },
 
+    async removeMany(ids) {
+      return db.books.bulkDelete(ids);
+    },
+
     // 搜索 / 筛选 / 排序 / 分页
     async list(params) {
       const p = Object.assign({ keyword: '', status: '', reading_status: '', sort: 'created_desc', page: 1, page_size: 50 }, params || {});
       const kw = String(p.keyword || '').trim().toLowerCase();
       let col = db.books.toCollection();
       if (kw) {
-        col = col.filter((b) => [b.title, b.subtitle, b.author, b.publisher, b.category, b.location, b.isbn13, b.isbn10]
+        col = col.filter((b) => [b.title, b.subtitle, b.author, b.publisher, b.category, b.location, b.note, b.isbn13, b.isbn10]
           .join(' ').toLowerCase().includes(kw));
       }
       if (p.status) col = col.filter((b) => b.status === p.status);

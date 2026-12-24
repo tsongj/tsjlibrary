@@ -3,231 +3,153 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
-<meta name="theme-color" content="#4f46e5">
+<meta name="theme-color" content="#1976D2">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <meta name="apple-mobile-web-app-title" content="藏书盘点">
 <link rel="manifest" href="./manifest.json">
 <link rel="icon" type="image/svg+xml" href="./icons/icon.svg">
 <link rel="apple-touch-icon" href="./icons/apple-touch-icon.png">
-<title>扫码入库 · 家庭藏书盘点</title>
+<title>书籍录入 · 家庭藏书盘点</title>
 <script src="https://cdn.tailwindcss.com"></script>
 <script src="https://registry.npmmirror.com/vue/3.4.38/files/dist/vue.global.prod.js"></script>
 <script src="https://registry.npmmirror.com/html5-qrcode/2.3.8/files/html5-qrcode.min.js"></script>
 <script src="https://registry.npmmirror.com/dexie/4.0.8/files/dist/dexie.min.js"></script>
 <link rel="stylesheet" href="./static/css/app.css">
 </head>
-<body class="bg-slate-100 text-slate-800">
-<div id="app" v-cloak class="min-h-screen">
+<body>
+<div id="app" v-cloak>
 
-  <!-- 顶栏 -->
-  <header class="sticky top-0 z-30 bg-indigo-600 text-white shadow">
-    <div class="max-w-3xl mx-auto px-4 py-3 flex items-center justify-between">
-      <h1 class="text-base font-bold">📚 家庭藏书盘点</h1>
-      <nav class="flex gap-1 text-sm">
-        <a href="./index.html" class="px-3 py-1 rounded-lg bg-white/25 font-semibold">扫码入库</a>
-        <a href="./shelf.html" class="px-3 py-1 rounded-lg hover:bg-white/20">书架</a>
-      </nav>
+  <!-- 顶部蓝色标题栏 -->
+  <header class="topbar">
+    <div class="topbar-inner">
+      <span class="topbar-title">书籍录入</span>
+      <a class="topbar-btn" href="./shelf.html">书籍列表 ›</a>
     </div>
   </header>
 
-  <!-- Toast -->
   <transition name="fade">
-    <div v-if="toast.show"
-         class="toast-enter fixed left-1/2 -translate-x-1/2 top-16 z-[60] px-4 py-2 rounded-lg shadow-lg text-white text-sm max-w-[90vw]"
-         :class="toast.type === 'err' ? 'bg-rose-600' : (toast.type === 'info' ? 'bg-slate-600' : 'bg-green-600')">
-      {{ toast.text }}
-    </div>
+    <div v-if="toast.show" class="toast toast-enter" :class="'toast-' + toast.type">{{ toast.text }}</div>
   </transition>
 
-  <main class="max-w-3xl mx-auto px-4 py-4 space-y-4 pb-24">
+  <main class="page">
 
-    <!-- 状态条 -->
-    <div class="bg-white rounded-xl shadow-sm p-4 flex items-center justify-between">
-      <div class="flex items-center gap-3 min-w-0">
-        <span class="w-2.5 h-2.5 rounded-full shrink-0"
-              :class="busy ? 'bg-amber-500 animate-pulse' : (cameraOn ? 'bg-green-500' : 'bg-slate-300')"></span>
-        <span class="text-slate-700 text-sm truncate">{{ statusText }}</span>
+    <!-- 状态 + 封面预览 -->
+    <section class="card">
+      <div class="flex items-center gap-3">
+        <img v-if="form.cover_url" :src="form.cover_url" alt="封面"
+             class="w-14 h-20 object-cover rounded bg-slate-100 shrink-0" onerror="this.style.display='none'">
+        <div v-else class="w-14 h-20 rounded bg-slate-100 flex items-center justify-center text-3xl shrink-0">📕</div>
+        <div class="min-w-0 text-sm">
+          <p class="text-slate-600">{{ statusText }}</p>
+          <p class="text-slate-400 mt-1">
+            本次已录 <b class="text-[#1976D2] text-base">{{ sessionCount }}</b> 本 ·
+            书架共 <b class="text-[#1976D2] text-base">{{ totalBooks }}</b> 本
+          </p>
+        </div>
       </div>
-      <div class="text-sm text-slate-500 shrink-0 ml-2 text-right">
-        <div>本次已扫 <b class="text-indigo-600 text-lg align-middle">{{ sessionCount }}</b> 本</div>
-        <div class="text-xs text-slate-400">书架共 {{ totalBooks }} 本</div>
-      </div>
-    </div>
+    </section>
 
-    <!-- 模式开关 -->
-    <div class="bg-white rounded-xl shadow-sm p-4 grid grid-cols-2 gap-3">
-      <label class="flex items-start gap-2 cursor-pointer">
-        <input type="checkbox" v-model="continuous" class="w-5 h-5 mt-0.5 accent-indigo-600">
-        <span class="text-slate-700 text-sm">连扫模式
-          <span class="block text-xs text-slate-400">识别后自动入库，2 秒续扫下一本</span>
-        </span>
+    <!-- 极速连扫开关 -->
+    <section class="card flex items-center justify-between gap-3">
+      <div class="min-w-0">
+        <p class="text-[15px] font-medium text-slate-700">极速连扫</p>
+        <p class="text-xs text-slate-400 mt-0.5">开启：查到信息即自动保存并清空，接着扫下一本</p>
+      </div>
+      <label class="switch">
+        <input type="checkbox" v-model="continuous">
+        <span class="switch-slider"></span>
       </label>
-      <label class="flex items-start gap-2 cursor-pointer">
-        <input type="checkbox" v-model="sound" class="w-5 h-5 mt-0.5 accent-indigo-600">
-        <span class="text-slate-700 text-sm">声音提示
-          <span class="block text-xs text-slate-400">识别成功播放“滴”声</span>
-        </span>
-      </label>
-    </div>
+    </section>
 
-    <!-- 摄像头扫码 -->
-    <div class="bg-white rounded-xl shadow-sm p-4">
-      <div class="flex items-center justify-between mb-2 gap-2">
-        <h2 class="font-semibold text-slate-700">摄像头扫码</h2>
-        <div class="flex items-center gap-2">
-          <button v-if="cameraOn && torchSupported" @click="toggleTorch"
-                  class="px-3 py-1.5 rounded-lg text-sm font-medium border"
-                  :class="torchOn ? 'bg-amber-400 border-amber-400 text-slate-900' : 'bg-white border-slate-300 text-slate-600'">
-            {{ torchOn ? '🔦 已开' : '🔦 手电筒' }}
-          </button>
-          <button @click="toggleCamera"
-                  class="px-3 py-1.5 rounded-lg text-sm font-medium text-white"
-                  :class="cameraOn ? 'bg-rose-500' : 'bg-indigo-600'">
-            {{ cameraOn ? '关闭摄像头' : '开启摄像头' }}
-          </button>
-        </div>
+    <!-- 书籍录入表单 -->
+    <section class="card">
+      <div class="field-row">
+        <label class="field-label"><span class="req">*</span>书号</label>
+        <input ref="isbn" v-model="form.isbn" class="field-input" inputmode="numeric" autocomplete="off"
+               placeholder="扫码 / 扫码枪 / 手动输入" @keyup.enter="onIsbnEnter">
       </div>
-      <div class="relative rounded-lg overflow-hidden bg-black">
-        <div id="reader" class="min-h-[220px]"></div>
-        <div v-if="cameraOn" class="scan-overlay">
-          <div class="scan-frame">
-            <span class="corner tl"></span>
-            <span class="corner tr"></span>
-            <span class="corner bl"></span>
-            <span class="corner br"></span>
-            <div class="scan-laser"></div>
-          </div>
-          <p class="scan-hint">请将图书背面 ISBN 条码对准框内</p>
-        </div>
-        <div v-else class="absolute inset-0 flex items-center justify-center text-sm text-slate-300 pointer-events-none px-4 text-center">
-          点击“开启摄像头”后，将条码对准取景框
-        </div>
+      <div class="field-row">
+        <label class="field-label"><span class="req">*</span>书名</label>
+        <input v-model="form.title" class="field-input" placeholder="请输入书名">
       </div>
-      <p class="mt-2 text-xs text-slate-500 bg-slate-50 rounded-lg p-2 leading-relaxed">
-        优先使用系统原生条码引擎（仅识别 EAN-13 图书条码），暗光或塑封反光时可点“手电筒”。首次使用请允许摄像头权限（需在 https 或 localhost 下打开）。若无法使用摄像头，可改用下方“扫码枪 / 手动输入”或“上传图片识别”。
-      </p>
-    </div>
+      <div class="field-row">
+        <label class="field-label"><span class="req">*</span>作者</label>
+        <input v-model="form.author" class="field-input" placeholder="请输入作者">
+      </div>
+      <div class="field-row">
+        <label class="field-label"><span class="req">*</span>出版社</label>
+        <input v-model="form.publisher" class="field-input" placeholder="请输入出版社">
+      </div>
+      <div class="field-row">
+        <label class="field-label"><span class="req">*</span>出版日期</label>
+        <input v-model="form.publish_year" class="field-input" placeholder="如 2019 或 2019-03-01">
+      </div>
+      <div class="field-row">
+        <label class="field-label">定价</label>
+        <input v-model="form.price" class="field-input" inputmode="decimal" placeholder="如 45.00">
+      </div>
+      <div class="field-row">
+        <label class="field-label">数量</label>
+        <input v-model.number="form.quantity" type="number" min="1" class="field-input" placeholder="1">
+      </div>
+      <div class="field-row">
+        <label class="field-label">图书分类号</label>
+        <input v-model="form.category" class="field-input" placeholder="如 O17 / I247.5">
+      </div>
+      <div class="field-row">
+        <label class="field-label">备注</label>
+        <input v-model="form.note" class="field-input" placeholder="如 客厅书柜第2层">
+      </div>
+    </section>
 
-    <!-- 扫码枪 / 手动输入 -->
-    <div class="bg-white rounded-xl shadow-sm p-4">
-      <h2 class="font-semibold text-slate-700 mb-2">扫码枪 / 手动输入</h2>
-      <form @submit.prevent="gunSubmit" class="flex gap-2">
-        <input ref="gun" v-model="gunInput" inputmode="numeric" autocomplete="off"
-               placeholder="光标常驻，扫码枪扫完自动回车入库"
-               class="flex-1 min-w-0 px-3 py-2 border border-slate-300 rounded-lg focus:ring-2 focus:ring-indigo-500 outline-none text-base">
-        <button type="submit" class="px-4 py-2 bg-indigo-600 text-white rounded-lg font-medium shrink-0">入库</button>
-      </form>
-      <div class="mt-3 flex items-center gap-4">
-        <button @click="$refs.file.click()" class="text-sm text-indigo-600">📷 上传图片识别</button>
-        <button @click="focusGun" class="text-sm text-slate-400">重新聚焦输入框</button>
-      </div>
-      <input ref="file" type="file" accept="image/*" class="hidden" @change="onFile">
-      <div id="reader-file"></div>
-    </div>
-
-    <!-- 本次记录 -->
-    <div class="bg-white rounded-xl shadow-sm p-4">
-      <div class="flex items-center justify-between mb-2">
-        <h2 class="font-semibold text-slate-700">本次扫码记录</h2>
-        <button @click="resetSession" class="text-sm text-slate-400">清空</button>
-      </div>
-      <p v-if="!logs.length" class="text-sm text-slate-400 py-2">暂无记录</p>
-      <ul class="divide-y divide-slate-100 max-h-72 overflow-auto">
-        <li v-for="(l, i) in logs" :key="i" class="py-2 flex items-center justify-between gap-2 text-sm">
-          <span class="truncate">
-            <b class="font-mono text-slate-500">{{ l.isbn }}</b>
-            <span class="ml-1">{{ l.title || '（未查到信息）' }}</span>
-          </span>
-          <span class="shrink-0 px-2 py-0.5 rounded text-xs" :class="actionClass(l.action)">{{ actionText(l.action) }}</span>
-        </li>
-      </ul>
+    <!-- 底部三个通栏大按钮 -->
+    <div class="flex flex-col gap-3">
+      <button class="btn btn-green" @click="openScan">扫一扫</button>
+      <button class="btn btn-blue" :disabled="saving" @click="save">{{ saving ? '保存中…' : '保存' }}</button>
+      <a class="btn btn-blue" href="./shelf.html">查看已录入书籍</a>
     </div>
   </main>
 
-  <!-- 新书确认弹窗（非连扫模式） -->
-  <div v-if="showConfirm" class="fixed inset-0 z-50 bg-black/40 flex items-end sm:items-center justify-center">
-    <div class="bg-white w-full sm:max-w-md rounded-t-2xl sm:rounded-2xl p-5 max-h-[85vh] overflow-auto">
-      <h3 class="text-lg font-bold mb-3">确认入库</h3>
-      <div class="flex gap-3 mb-3">
-        <img v-if="confirmBook && confirmBook.cover_url" :src="confirmBook.cover_url" class="cover-thumb"
-             onerror="this.style.display='none'">
-        <div v-else class="cover-thumb flex items-center justify-center text-2xl">📕</div>
-        <div class="text-sm text-slate-600 space-y-0.5 min-w-0">
-          <p class="font-semibold text-slate-800">{{ (confirmBook && confirmBook.title) || '（暂无书名）' }}</p>
-          <p v-if="confirmBook && confirmBook.author">{{ confirmBook.author }}</p>
-          <p v-if="confirmBook && confirmBook.publisher">{{ confirmBook.publisher }}<span v-if="confirmBook.publish_year"> · {{ confirmBook.publish_year }}</span></p>
-          <p class="text-slate-400">{{ pending.isbn }}</p>
+  <!-- 全屏扫码 -->
+  <div v-if="scanOpen" class="scanner">
+    <div class="scanner-bar">
+      <button @click="closeScan">✕ 关闭</button>
+      <span>扫描图书条码（EAN-13）</span>
+      <button v-if="torchSupported" @click="toggleTorch">{{ torchOn ? '🔦 开' : '🔦 关' }}</button>
+    </div>
+    <div class="scanner-stage">
+      <div id="reader"></div>
+      <div class="scan-overlay">
+        <div class="scan-frame">
+          <span class="corner tl"></span>
+          <span class="corner tr"></span>
+          <span class="corner bl"></span>
+          <span class="corner br"></span>
+          <div class="scan-laser"></div>
         </div>
-      </div>
-      <div class="flex gap-2">
-        <button @click="cancelConfirm" class="flex-1 py-2.5 rounded-lg border border-slate-300 text-slate-600 font-medium">取消</button>
-        <button @click="confirmNew" class="flex-1 py-2.5 rounded-lg bg-indigo-600 text-white font-medium">确认入库</button>
       </div>
     </div>
+    <p class="scanner-tip">{{ statusText }}</p>
   </div>
 
-  <!-- 重复提示弹窗 -->
-  <div v-if="showDup" class="fixed inset-0 z-50 bg-black/40 flex items-end sm:items-center justify-center">
-    <div class="bg-white w-full sm:max-w-md rounded-t-2xl sm:rounded-2xl p-5">
-      <h3 class="text-lg font-bold mb-1">📖 这本书已在书架</h3>
-      <p class="text-sm text-slate-500 mb-3">是否增加一册复本？</p>
-      <div class="flex gap-3 mb-4">
-        <img v-if="dupBook && dupBook.cover_url" :src="dupBook.cover_url" class="cover-thumb" onerror="this.style.display='none'">
-        <div v-else class="cover-thumb flex items-center justify-center text-2xl">📕</div>
-        <div class="text-sm text-slate-600 min-w-0">
-          <p class="font-semibold text-slate-800">{{ dupBook && dupBook.title }}</p>
-          <p v-if="dupBook && dupBook.author">{{ dupBook.author }}</p>
-          <p>当前数量：<b class="text-indigo-600">{{ dupBook && dupBook.quantity }}</b> 册</p>
+  <!-- 书号已存在：确认是否累加数量 -->
+  <div v-if="showDup" class="modal-mask" @click.self="showDup = false">
+    <div class="modal-card">
+      <h3 class="text-lg font-bold mb-1">这本书已在书架</h3>
+      <p class="text-sm text-slate-500 mb-3">是否将数量累加 1 册？</p>
+      <div class="flex gap-3 mb-5">
+        <img v-if="dupBook && dupBook.cover_url" :src="dupBook.cover_url" class="book-cover" onerror="this.style.display='none'">
+        <div v-else class="book-cover flex items-center justify-center text-2xl">📕</div>
+        <div class="min-w-0 text-sm text-slate-600">
+          <p class="font-semibold text-slate-800 truncate">{{ dupBook && dupBook.title }}</p>
+          <p v-if="dupBook && dupBook.author" class="text-slate-500">{{ dupBook.author }}</p>
+          <p class="mt-1">当前数量：<b class="text-[#1976D2]">{{ dupBook && dupBook.quantity }}</b> 册</p>
         </div>
       </div>
-      <div class="flex gap-2">
-        <button @click="dupSkip" class="flex-1 py-2.5 rounded-lg border border-slate-300 text-slate-600 font-medium">跳过</button>
-        <button @click="dupInc" class="flex-1 py-2.5 rounded-lg bg-indigo-600 text-white font-medium">数量 +1</button>
-      </div>
-    </div>
-  </div>
-
-  <!-- 手动录入弹窗（查不到公开信息时） -->
-  <div v-if="showManual" class="fixed inset-0 z-50 bg-black/40 flex items-end sm:items-center justify-center">
-    <div class="bg-white w-full sm:max-w-md rounded-t-2xl sm:rounded-2xl p-5 max-h-[88vh] overflow-auto">
-      <h3 class="text-lg font-bold mb-1">手动录入</h3>
-      <p class="text-xs text-slate-400 mb-2">未查询到公开信息，填写书名与分类即可快速保存</p>
-      <p class="text-xs text-slate-500 mb-3">ISBN：<span class="font-mono">{{ manual.isbn }}</span></p>
-
-      <label class="block text-sm mb-3">书名 <span class="text-rose-500">*</span>
-        <input ref="mTitle" v-model="manual.title" placeholder="请输入书名（回车即存并继续扫）"
-               @keyup.enter="saveManual"
-               class="w-full mt-1 px-3 py-2 border border-slate-300 rounded-lg focus:ring-2 focus:ring-indigo-500 outline-none text-base">
-      </label>
-
-      <div class="text-sm mb-1">分类</div>
-      <div class="flex flex-wrap gap-2 mb-3">
-        <button v-for="c in categories" :key="c" type="button" @click="manual.category = c"
-                class="px-3 py-1.5 rounded-full text-sm border"
-                :class="manual.category === c ? 'bg-indigo-600 text-white border-indigo-600' : 'bg-white text-slate-600 border-slate-300'">
-          {{ c }}
-        </button>
-      </div>
-
-      <button type="button" @click="showMore = !showMore" class="text-sm text-indigo-600 mb-2">
-        {{ showMore ? '收起更多信息 ▲' : '填写作者 / 出版社（可选）▼' }}
-      </button>
-      <div v-if="showMore" class="grid grid-cols-2 gap-3 text-sm mb-2">
-        <label>作者
-          <input v-model="manual.author" @keyup.enter="saveManual" class="w-full mt-1 px-2 py-1.5 border border-slate-300 rounded-lg">
-        </label>
-        <label>出版社
-          <input v-model="manual.publisher" @keyup.enter="saveManual" class="w-full mt-1 px-2 py-1.5 border border-slate-300 rounded-lg">
-        </label>
-      </div>
-
-      <div class="flex flex-col gap-2 mt-3">
-        <div class="flex gap-2">
-          <button @click="skipManual" class="flex-1 py-2.5 rounded-lg border border-slate-300 text-slate-600 font-medium">跳过</button>
-          <button @click="saveManual" class="flex-1 py-2.5 rounded-lg bg-indigo-600 text-white font-medium">保存入库</button>
-        </div>
-        <p class="text-center text-xs text-slate-400">填好分类后按「回车」即可保存并继续扫；「跳过」会先存为“待补充书目”，稍后可在书架补全</p>
+      <div class="flex gap-3">
+        <button class="btn btn-outline flex-1" @click="dupCancel">取消</button>
+        <button class="btn btn-blue flex-1" @click="dupInc">数量 +1</button>
       </div>
     </div>
   </div>

@@ -3,291 +3,184 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
-<meta name="theme-color" content="#4f46e5">
+<meta name="theme-color" content="#1976D2">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <meta name="apple-mobile-web-app-title" content="藏书盘点">
 <link rel="manifest" href="./manifest.json">
 <link rel="icon" type="image/svg+xml" href="./icons/icon.svg">
 <link rel="apple-touch-icon" href="./icons/apple-touch-icon.png">
-<title>书架盘点 · 家庭藏书</title>
+<title>书籍列表 · 家庭藏书盘点</title>
 <script src="https://cdn.tailwindcss.com"></script>
 <script src="https://registry.npmmirror.com/vue/3.4.38/files/dist/vue.global.prod.js"></script>
 <script src="https://registry.npmmirror.com/dexie/4.0.8/files/dist/dexie.min.js"></script>
 <script src="https://registry.npmmirror.com/xlsx/0.18.5/files/dist/xlsx.full.min.js"></script>
 <link rel="stylesheet" href="./static/css/app.css">
 </head>
-<body class="bg-slate-100 text-slate-800">
-<div id="app" v-cloak class="min-h-screen">
+<body>
+<div id="app" v-cloak>
 
-  <header class="sticky top-0 z-30 bg-indigo-600 text-white shadow">
-    <div class="max-w-5xl mx-auto px-4 py-3 flex items-center justify-between">
-      <h1 class="text-base font-bold">📚 家庭藏书盘点</h1>
-      <nav class="flex gap-1 text-sm">
-        <a href="./index.html" class="px-3 py-1 rounded-lg hover:bg-white/20">扫码入库</a>
-        <a href="./shelf.html" class="px-3 py-1 rounded-lg bg-white/25 font-semibold">书架</a>
-      </nav>
+  <!-- 顶部蓝色标题栏 -->
+  <header class="topbar">
+    <div class="topbar-inner">
+      <a class="topbar-btn topbar-btn-left" href="./index.html">‹ 返回录入</a>
+      <span class="topbar-title">书籍列表</span>
+      <button class="topbar-btn" @click="toggleBatch">{{ manage ? '完成' : '批量管理' }}</button>
     </div>
   </header>
 
   <transition name="fade">
-    <div v-if="toast.show"
-         class="toast-enter fixed left-1/2 -translate-x-1/2 top-16 z-[60] px-4 py-2 rounded-lg shadow-lg text-white text-sm max-w-[90vw]"
-         :class="toast.type === 'err' ? 'bg-rose-600' : (toast.type === 'info' ? 'bg-slate-600' : 'bg-green-600')">
-      {{ toast.text }}
-    </div>
+    <div v-if="toast.show" class="toast toast-enter" :class="'toast-' + toast.type">{{ toast.text }}</div>
   </transition>
 
-  <main class="max-w-5xl mx-auto px-4 py-4 space-y-4 pb-24">
+  <main class="page page-list">
 
-    <!-- 备份 / 恢复（书架顶部，防丢失） -->
-    <div class="bg-white rounded-xl shadow-sm p-4">
-      <div class="flex items-center justify-between mb-2">
-        <h2 class="font-semibold text-slate-700">数据备份与恢复</h2>
-        <span class="text-xs text-slate-400">数据仅保存在本机浏览器</span>
+    <!-- 统计 -->
+    <section class="card flex items-center justify-between gap-3">
+      <div class="text-sm text-slate-600">
+        已录入总数：<b class="text-[#1976D2] text-lg">{{ libraryCount }}</b> 本
+        <p class="text-xs text-slate-400 mt-0.5">无限次免费使用 · 数据仅保存在本机</p>
       </div>
-      <div class="grid grid-cols-3 gap-2">
-        <button @click="exportExcel" class="py-2.5 rounded-lg bg-green-600 text-white text-sm font-medium">导出 Excel</button>
-        <button @click="exportJson" class="py-2.5 rounded-lg bg-emerald-600 text-white text-sm font-medium">导出 JSON 备份</button>
-        <button @click="$refs.importInput.click()" :disabled="importing"
-                class="py-2.5 rounded-lg bg-indigo-600 text-white text-sm font-medium disabled:opacity-50">
-          {{ importing ? '导入中…' : '导入备份恢复' }}
-        </button>
-      </div>
-      <p class="mt-2 text-xs text-slate-400 leading-relaxed">
-        建议定期「导出 JSON 备份」后发送到微信文件传输助手保存；换手机时用「导入备份恢复」一键还原。
-        导入时如选择覆盖，会先清空当前数据。
-      </p>
-      <input ref="importInput" type="file" accept=".json,.xlsx,.xls,.csv" class="hidden-file" @change="onImport">
-    </div>
+      <button class="btn btn-blue btn-sm" @click="toggleBatch">{{ manage ? '完成' : '批量管理' }}</button>
+    </section>
 
-    <!-- 统计概览 -->
-    <div class="grid grid-cols-2 sm:grid-cols-5 gap-3">
-      <div class="bg-white rounded-xl shadow-sm p-3 text-center">
-        <p class="text-2xl font-bold text-indigo-600">{{ stats.titles }}</p>
-        <p class="text-xs text-slate-500 mt-1">书目种类</p>
-      </div>
-      <div class="bg-white rounded-xl shadow-sm p-3 text-center">
-        <p class="text-2xl font-bold text-indigo-600">{{ stats.total_copies }}</p>
-        <p class="text-xs text-slate-500 mt-1">总册数</p>
-      </div>
-      <div class="bg-white rounded-xl shadow-sm p-3 text-center cursor-pointer" @click="filterPending">
-        <p class="text-2xl font-bold text-amber-600">{{ stats.pending }}</p>
-        <p class="text-xs text-slate-500 mt-1">待补充</p>
-      </div>
-      <div class="bg-white rounded-xl shadow-sm p-3 text-center">
-        <p class="text-2xl font-bold text-green-600">{{ stats.read }}</p>
-        <p class="text-xs text-slate-500 mt-1">已读完</p>
-      </div>
-      <div class="bg-white rounded-xl shadow-sm p-3 text-center">
-        <p class="text-2xl font-bold text-slate-700">¥{{ stats.total_spent }}</p>
-        <p class="text-xs text-slate-500 mt-1">累计花费</p>
-      </div>
-    </div>
-
-    <!-- 工具栏 -->
-    <div class="bg-white rounded-xl shadow-sm p-4 space-y-3">
-      <div class="flex gap-2">
-        <input v-model="keyword" @keyup.enter="reload" placeholder="搜索书名 / 作者 / 出版社 / ISBN"
-               class="flex-1 min-w-0 px-3 py-2 border border-slate-300 rounded-lg focus:ring-2 focus:ring-indigo-500 outline-none">
-        <button @click="reload" class="px-4 py-2 bg-indigo-600 text-white rounded-lg font-medium">搜索</button>
-      </div>
-      <div class="flex flex-wrap gap-2 items-center text-sm">
-        <select v-model="status" @change="reload" class="px-2 py-1.5 border border-slate-300 rounded-lg">
-          <option value="">全部状态</option>
-          <option value="normal">正常</option>
-          <option value="pending">待补充</option>
-          <option value="lent">已借出</option>
-        </select>
-        <select v-model="reading" @change="reload" class="px-2 py-1.5 border border-slate-300 rounded-lg">
-          <option value="">全部阅读状态</option>
-          <option value="unread">未读</option>
-          <option value="reading">在读</option>
-          <option value="read">已读</option>
-        </select>
-        <select v-model="sort" @change="reload" class="px-2 py-1.5 border border-slate-300 rounded-lg">
-          <option value="created_desc">最新录入</option>
-          <option value="scan_desc">最近扫码</option>
-          <option value="title_asc">按书名</option>
-          <option value="qty_desc">按数量</option>
-        </select>
-      </div>
-    </div>
+    <!-- 搜索 -->
+    <section class="card flex gap-2">
+      <input v-model="keyword" class="search-input" placeholder="搜索书名/作者/ISBN/备注"
+             @input="onSearchInput" @keyup.enter="doSearch">
+      <button class="btn btn-blue btn-sm" @click="doSearch">搜索</button>
+    </section>
 
     <!-- 列表 -->
-    <div class="bg-white rounded-xl shadow-sm divide-y divide-slate-100">
+    <section class="card card-flush">
       <p v-if="loading" class="p-6 text-center text-slate-400 text-sm">加载中…</p>
-      <p v-else-if="!items.length" class="p-6 text-center text-slate-400 text-sm">没有匹配的书籍</p>
-      <div v-for="b in items" :key="b.id" @click="openDetail(b)"
-           class="p-3 flex items-center gap-3 cursor-pointer hover:bg-slate-50 active:bg-slate-100">
-        <img v-if="b.cover_url" :src="b.cover_url" class="cover-thumb shrink-0" onerror="this.style.display='none'">
-        <div v-else class="cover-thumb shrink-0 flex items-center justify-center text-2xl">📕</div>
+      <p v-else-if="!items.length" class="p-6 text-center text-slate-400 text-sm">
+        {{ keyword ? '没有匹配的书籍' : '还没有录入书籍，去扫码添加吧' }}
+      </p>
+      <div v-for="b in items" :key="b.id" class="book-item" @click="onCardTap(b)">
+        <input v-if="manage" type="checkbox" class="w-5 h-5 mt-6 shrink-0 accent-[#1976D2]"
+               :checked="isSelected(b.id)" @click.stop="toggleSelect(b.id)">
+
+        <img v-if="b.cover_url" :src="b.cover_url" class="book-cover" onerror="this.style.display='none'">
+        <div v-else class="book-cover flex items-center justify-center text-xl text-slate-400 font-semibold">
+          {{ (b.title || '书').slice(0, 1) }}
+        </div>
 
         <div class="flex-1 min-w-0">
-          <p class="font-semibold truncate" :class="{ 'text-amber-700': !b.title }">{{ b.title || '（待补充书名）' }}</p>
-          <p class="text-xs text-slate-500 truncate">
-            {{ b.author || '未知作者' }}<span v-if="b.publisher"> · {{ b.publisher }}</span><span v-if="b.publish_year"> · {{ b.publish_year }}</span>
-          </p>
-          <div class="mt-1 flex flex-wrap gap-1 text-xs">
-            <span class="px-1.5 py-0.5 rounded" :class="statusClass(b.status)">{{ statusText(b.status) }}</span>
-            <span class="px-1.5 py-0.5 rounded bg-slate-100 text-slate-600">{{ readingText(b.reading_status) }}</span>
-            <span class="px-1.5 py-0.5 rounded bg-indigo-50 text-indigo-600">×{{ b.quantity }}</span>
-            <span v-if="b.category" class="px-1.5 py-0.5 rounded bg-slate-50 text-slate-500">{{ b.category }}</span>
-            <span v-if="b.location" class="px-1.5 py-0.5 rounded bg-slate-50 text-slate-400">📍{{ b.location }}</span>
-            <span class="font-mono text-slate-400">{{ b.isbn13 }}</span>
+          <p class="font-semibold text-slate-800 truncate">{{ b.title || '（待补充书名）' }}</p>
+          <p class="text-xs text-slate-500 truncate mt-0.5">{{ b.author || '未知作者' }}</p>
+          <div class="flex flex-wrap gap-1 mt-1.5">
+            <span v-if="b.publisher" class="badge">{{ b.publisher }}</span>
+            <span class="badge badge-blue">×{{ b.quantity }}</span>
+            <span v-if="b.note" class="badge">📍{{ b.note }}</span>
+            <span class="badge font-mono">{{ b.isbn13 || b.isbn10 }}</span>
           </div>
         </div>
 
-        <div class="shrink-0 flex flex-col gap-1">
-          <button @click.stop="openEdit(b)" class="px-2 py-1 text-xs rounded bg-indigo-50 text-indigo-600">{{ b.status === 'pending' ? '补全' : '编辑' }}</button>
-          <button @click.stop="removeBook(b)" class="px-2 py-1 text-xs rounded bg-rose-50 text-rose-600">删除</button>
+        <div v-if="!manage" class="shrink-0 flex flex-col gap-1.5">
+          <button class="btn btn-blue btn-sm" @click.stop="openDetail(b)">详情</button>
+          <button class="btn btn-red btn-sm" @click.stop="removeBook(b)">删除</button>
         </div>
       </div>
-    </div>
+    </section>
 
-    <!-- 分页 -->
-    <div v-if="total > pageSize" class="flex items-center justify-center gap-3 text-sm">
-      <button @click="goto(page - 1)" :disabled="page <= 1"
-              class="px-3 py-1.5 rounded-lg border border-slate-300 disabled:opacity-40">上一页</button>
-      <span class="text-slate-500">第 {{ page }} / {{ maxPage }} 页 · 共 {{ total }} 条</span>
-      <button @click="goto(page + 1)" :disabled="page >= maxPage"
-              class="px-3 py-1.5 rounded-lg border border-slate-300 disabled:opacity-40">下一页</button>
+    <!-- 备份 / 恢复 -->
+    <div class="flex flex-wrap items-center justify-center gap-x-5 gap-y-2 text-sm text-slate-500 pt-1">
+      <button class="underline" @click="downloadCsv">下载 CSV 表格</button>
+      <button class="underline" @click="exportJson">导出 JSON 备份</button>
+      <button class="underline" @click="$refs.importInput.click()" :disabled="importing">
+        {{ importing ? '导入中…' : '导入备份恢复' }}
+      </button>
     </div>
+    <input ref="importInput" type="file" accept=".json,.xlsx,.xls,.csv" class="hidden" @change="onImport">
   </main>
 
-  <!-- 书籍详情弹窗（点击列表项打开，含封面大图） -->
-  <div v-if="showDetail" class="fixed inset-0 z-50 bg-black/40 flex items-end sm:items-center justify-center" @click.self="showDetail = false">
-    <div class="bg-white w-full sm:max-w-lg rounded-t-2xl sm:rounded-2xl p-5 max-h-[88vh] overflow-auto">
+  <!-- 底部固定栏 -->
+  <div class="bottom-bar">
+    <div v-if="manage" class="bottom-inner">
+      <button class="btn btn-outline flex-1" @click="selectAll">{{ allSelected ? '取消全选' : '全选' }}</button>
+      <button class="btn btn-blue flex-1" @click="batchNote">改备注</button>
+      <button class="btn btn-red flex-1" @click="batchDelete">删除({{ selected.length }})</button>
+    </div>
+    <div v-else class="bottom-inner">
+      <button class="btn btn-green flex-1" @click="downloadExcel">下载书籍（{{ libraryCount }}）</button>
+    </div>
+  </div>
+
+  <!-- 详情 / 编辑弹窗 -->
+  <div v-if="showDetail" class="modal-mask" @click.self="showDetail = false">
+    <div class="modal-card">
       <div class="flex items-center justify-between mb-3">
         <h3 class="text-lg font-bold">书籍详情</h3>
-        <button @click="showDetail = false" class="text-slate-400 text-2xl leading-none px-1">×</button>
+        <button class="text-slate-400 text-2xl leading-none px-1" @click="showDetail = false">×</button>
       </div>
 
-      <div class="flex gap-4 mb-4">
-        <img v-if="detail.cover_url" :src="detail.cover_url"
-             class="w-28 h-40 object-cover rounded-lg shadow shrink-0 bg-slate-100"
-             onerror="this.style.display='none'">
-        <div v-else class="w-28 h-40 rounded-lg bg-slate-100 flex items-center justify-center text-4xl shrink-0">📕</div>
-        <div class="min-w-0 flex-1">
-          <p class="font-bold text-lg leading-snug" :class="{ 'text-amber-700': !detail.title }">{{ detail.title || '（待补充书名）' }}</p>
-          <p v-if="detail.subtitle" class="text-sm text-slate-500 mt-0.5">{{ detail.subtitle }}</p>
-          <p class="text-sm text-slate-500 mt-1">{{ detail.author || '未知作者' }}</p>
-          <p v-if="detail.publisher" class="text-sm text-slate-500">{{ detail.publisher }}<span v-if="detail.publish_year"> · {{ detail.publish_year }}</span></p>
-          <div class="flex flex-wrap gap-1 mt-2 text-xs">
-            <span class="px-1.5 py-0.5 rounded" :class="statusClass(detail.status)">{{ statusText(detail.status) }}</span>
-            <span class="px-1.5 py-0.5 rounded bg-slate-100 text-slate-600">{{ readingText(detail.reading_status) }}</span>
-            <span class="px-1.5 py-0.5 rounded bg-indigo-50 text-indigo-600">共 {{ detail.quantity }} 册</span>
-            <span v-if="detail.category" class="px-1.5 py-0.5 rounded bg-slate-50 text-slate-500">{{ detail.category }}</span>
-          </div>
+      <div class="flex gap-3 mb-2">
+        <img v-if="form.cover_url" :src="form.cover_url" class="book-cover" onerror="this.style.display='none'">
+        <div v-else class="book-cover flex items-center justify-center text-2xl text-slate-400 font-semibold">
+          {{ (form.title || '书').slice(0, 1) }}
+        </div>
+        <div class="text-xs text-slate-400 self-end pb-1">
+          <p>录入时间：{{ fmtTime(editingCreatedAt) }}</p>
+          <p v-if="editingSource">信息来源：{{ editingSource }}</p>
+          <p class="mt-1">可直接修改下方字段后保存</p>
         </div>
       </div>
 
-      <dl class="grid grid-cols-2 gap-x-4 gap-y-3 text-sm border-t border-slate-100 pt-4">
-        <div><dt class="text-slate-400 text-xs mb-0.5">ISBN-13</dt><dd class="font-mono break-all">{{ detail.isbn13 || '—' }}</dd></div>
-        <div><dt class="text-slate-400 text-xs mb-0.5">ISBN-10</dt><dd class="font-mono break-all">{{ detail.isbn10 || '—' }}</dd></div>
-        <div><dt class="text-slate-400 text-xs mb-0.5">页数</dt><dd>{{ detail.pages || '—' }}</dd></div>
-        <div><dt class="text-slate-400 text-xs mb-0.5">分类</dt><dd>{{ detail.category || '—' }}</dd></div>
-        <div><dt class="text-slate-400 text-xs mb-0.5">存放位置</dt><dd>{{ detail.location || '—' }}</dd></div>
-        <div><dt class="text-slate-400 text-xs mb-0.5">扫码次数</dt><dd>{{ detail.scan_count || 0 }}</dd></div>
-        <div><dt class="text-slate-400 text-xs mb-0.5">购书渠道</dt><dd>{{ detail.purchase_channel || '—' }}</dd></div>
-        <div><dt class="text-slate-400 text-xs mb-0.5">购书时间</dt><dd>{{ detail.purchase_date || '—' }}</dd></div>
-        <div><dt class="text-slate-400 text-xs mb-0.5">购买价格</dt><dd>{{ detail.purchase_price != null ? '¥' + detail.purchase_price : '—' }}</dd></div>
-        <div><dt class="text-slate-400 text-xs mb-0.5">信息来源</dt><dd>{{ sourceText(detail.source) }}</dd></div>
-        <div><dt class="text-slate-400 text-xs mb-0.5">录入时间</dt><dd>{{ fmtTime(detail.created_at) }}</dd></div>
-        <div><dt class="text-slate-400 text-xs mb-0.5">最后扫码</dt><dd>{{ fmtTime(detail.last_scan_at) }}</dd></div>
-        <div class="col-span-2"><dt class="text-slate-400 text-xs mb-0.5">备注</dt><dd class="whitespace-pre-wrap">{{ detail.note || '—' }}</dd></div>
-      </dl>
+      <div class="field-row">
+        <label class="field-label"><span class="req">*</span>书号</label>
+        <input v-model="form.isbn" class="field-input" inputmode="numeric">
+      </div>
+      <div class="field-row">
+        <label class="field-label"><span class="req">*</span>书名</label>
+        <input v-model="form.title" class="field-input">
+      </div>
+      <div class="field-row">
+        <label class="field-label">作者</label>
+        <input v-model="form.author" class="field-input">
+      </div>
+      <div class="field-row">
+        <label class="field-label">出版社</label>
+        <input v-model="form.publisher" class="field-input">
+      </div>
+      <div class="field-row">
+        <label class="field-label">出版日期</label>
+        <input v-model="form.publish_year" class="field-input">
+      </div>
+      <div class="field-row">
+        <label class="field-label">定价</label>
+        <input v-model="form.price" class="field-input" inputmode="decimal">
+      </div>
+      <div class="field-row">
+        <label class="field-label">数量</label>
+        <input v-model.number="form.quantity" type="number" min="1" class="field-input">
+      </div>
+      <div class="field-row">
+        <label class="field-label">图书分类号</label>
+        <input v-model="form.category" class="field-input">
+      </div>
+      <div class="field-row">
+        <label class="field-label">备注</label>
+        <input v-model="form.note" class="field-input">
+      </div>
 
-      <div class="flex gap-2 mt-5">
-        <button @click="removeFromDetail" class="flex-1 py-2.5 rounded-lg border border-rose-300 text-rose-600 font-medium">删除</button>
-        <button @click="editFromDetail" class="flex-1 py-2.5 rounded-lg bg-indigo-600 text-white font-medium">编辑</button>
+      <div class="flex gap-3 mt-5">
+        <button class="btn btn-red flex-1" @click="removeFromDetail">删除</button>
+        <button class="btn btn-blue flex-1" @click="saveDetail">保存</button>
       </div>
     </div>
   </div>
 
-  <!-- 编辑 / 补全弹窗 -->
-  <div v-if="showEdit" class="fixed inset-0 z-50 bg-black/40 flex items-end sm:items-center justify-center">
-    <div class="bg-white w-full sm:max-w-lg rounded-t-2xl sm:rounded-2xl p-5 max-h-[88vh] overflow-auto">
-      <h3 class="text-lg font-bold mb-3">编辑书目</h3>
-      <div class="flex gap-3 mb-4">
-        <img v-if="form.cover_url" :src="form.cover_url" class="cover-thumb w-16 h-24" onerror="this.style.display='none'">
-        <div v-else class="cover-thumb w-16 h-24 flex items-center justify-center text-3xl">📕</div>
-        <div class="text-xs text-slate-400 self-end">
-          <p>ISBN：<span class="font-mono">{{ form.isbn13 || form.isbn10 }}</span></p>
-          <p v-if="form.source">信息来源：{{ form.source }}</p>
-        </div>
-      </div>
-
-      <div class="grid grid-cols-2 gap-3 text-sm">
-        <label class="col-span-2">书名
-          <input v-model="form.title" class="w-full mt-1 px-2 py-1.5 border border-slate-300 rounded-lg">
-        </label>
-        <label>作者
-          <input v-model="form.author" class="w-full mt-1 px-2 py-1.5 border border-slate-300 rounded-lg">
-        </label>
-        <label>出版社
-          <input v-model="form.publisher" class="w-full mt-1 px-2 py-1.5 border border-slate-300 rounded-lg">
-        </label>
-        <label>出版年份
-          <input v-model="form.publish_year" class="w-full mt-1 px-2 py-1.5 border border-slate-300 rounded-lg">
-        </label>
-        <label>页数
-          <input v-model.number="form.pages" type="number" class="w-full mt-1 px-2 py-1.5 border border-slate-300 rounded-lg">
-        </label>
-        <label>分类标签
-          <input v-model="form.category" class="w-full mt-1 px-2 py-1.5 border border-slate-300 rounded-lg">
-        </label>
-        <label>数量
-          <input v-model.number="form.quantity" type="number" min="1" class="w-full mt-1 px-2 py-1.5 border border-slate-300 rounded-lg">
-        </label>
-        <label>存放位置
-          <input v-model="form.location" placeholder="如 书房A柜" class="w-full mt-1 px-2 py-1.5 border border-slate-300 rounded-lg">
-        </label>
-        <label>状态
-          <select v-model="form.status" class="w-full mt-1 px-2 py-1.5 border border-slate-300 rounded-lg">
-            <option value="normal">正常</option>
-            <option value="pending">待补充</option>
-            <option value="lent">已借出</option>
-          </select>
-        </label>
-        <label>阅读状态
-          <select v-model="form.reading_status" class="w-full mt-1 px-2 py-1.5 border border-slate-300 rounded-lg">
-            <option value="unread">未读</option>
-            <option value="reading">在读</option>
-            <option value="read">已读</option>
-          </select>
-        </label>
-        <label>购书时间
-          <input v-model="form.purchase_date" placeholder="2026-01-01" class="w-full mt-1 px-2 py-1.5 border border-slate-300 rounded-lg">
-        </label>
-        <label>购书渠道
-          <input v-model="form.purchase_channel" placeholder="当当 / 京东 / 书店…" class="w-full mt-1 px-2 py-1.5 border border-slate-300 rounded-lg">
-        </label>
-        <label>购买价格
-          <input v-model.number="form.purchase_price" type="number" step="0.01" class="w-full mt-1 px-2 py-1.5 border border-slate-300 rounded-lg">
-        </label>
-        <label class="col-span-2">备注
-          <textarea v-model="form.note" rows="2" class="w-full mt-1 px-2 py-1.5 border border-slate-300 rounded-lg"></textarea>
-        </label>
-      </div>
-
-      <div class="flex gap-2 mt-4">
-        <button @click="showEdit = false" class="flex-1 py-2.5 rounded-lg border border-slate-300 text-slate-600 font-medium">取消</button>
-        <button @click="save" class="flex-1 py-2.5 rounded-lg bg-indigo-600 text-white font-medium">保存</button>
-      </div>
-    </div>
-  </div>
-
-  <!-- 导入方式选择弹窗 -->
-  <div v-if="showImport" class="fixed inset-0 z-50 bg-black/40 flex items-end sm:items-center justify-center">
-    <div class="bg-white w-full sm:max-w-md rounded-t-2xl sm:rounded-2xl p-5">
+  <!-- 导入方式选择 -->
+  <div v-if="showImport" class="modal-mask" @click.self="showImport = false">
+    <div class="modal-card">
       <h3 class="text-lg font-bold mb-1">导入备份</h3>
       <p class="text-sm text-slate-500 mb-1 truncate">文件：{{ importFile && importFile.name }}</p>
       <p class="text-xs text-slate-400 mb-4">请选择导入方式</p>
-      <div class="space-y-2">
-        <button @click="doImport(true)" class="w-full py-2.5 rounded-lg bg-rose-500 text-white font-medium">覆盖导入（清空后还原）</button>
-        <button @click="doImport(false)" class="w-full py-2.5 rounded-lg bg-indigo-600 text-white font-medium">追加导入（保留现有数据）</button>
-        <button @click="showImport = false; importFile = null" class="w-full py-2.5 rounded-lg border border-slate-300 text-slate-600 font-medium">取消</button>
+      <div class="flex flex-col gap-2">
+        <button class="btn btn-red" @click="doImport(true)">覆盖导入（清空后还原）</button>
+        <button class="btn btn-blue" @click="doImport(false)">追加导入（保留现有数据）</button>
+        <button class="btn btn-outline" @click="showImport = false; importFile = null">取消</button>
       </div>
     </div>
   </div>

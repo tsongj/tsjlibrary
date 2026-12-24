@@ -1,321 +1,296 @@
-/* 扫码入库页 Vue 逻辑（纯前端：IndexedDB + 在线查询 + 手动兜底） */
+/* 书籍录入页：扫码自动填充 + 极速连扫 + 本地 IndexedDB 存储（纯前端、无限次、离线可用） */
 const { createApp } = Vue;
 
-const CATEGORIES = ['教材教辅', '课外读物', '小说文学', '绘本童书', '人文社科', '科普百科', '工具书', '其他'];
+function blankForm() {
+  return {
+    isbn: '', title: '', author: '', publisher: '', publish_year: '',
+    price: '', quantity: 1, category: '', note: '', cover_url: '', source: '',
+  };
+}
 
 createApp({
   data() {
     return {
-      continuous: true,      // 连扫模式
-      sound: true,           // 声音提示
-      cameraOn: false,
+      form: blankForm(),
+      continuous: true,      // 极速连扫：查到信息后自动保存并清空
+      scanOpen: false,
       torchOn: false,
       torchSupported: false,
       busy: false,
-      statusText: '待机中，等待扫码',
+      saving: false,
+      statusText: '将图书背面 ISBN 条码对准取景框',
       sessionCount: 0,
       totalBooks: 0,
-      gunInput: '',
-      logs: [],
-      showConfirm: false,
-      confirmBook: null,
       showDup: false,
       dupBook: null,
-      showManual: false,
-      showMore: false,
-      categories: CATEGORIES,
-      manual: { isbn: '', title: '', category: '', author: '', publisher: '' },
-      pending: { isbn: '', device: '' },
       toast: { show: false, text: '', type: 'ok' },
     };
   },
 
   mounted() {
-    // engine 与定时器不放进 data，避免被响应式包裹
     this.engine = new ScanEngine('reader', (t) => this.onDecode(t));
     this._toastTimer = null;
-
-    // 点击空白处自动把焦点交回扫码枪输入框
-    document.addEventListener('click', (e) => {
-      if (this.showConfirm || this.showDup || this.showManual) return;
-      if (e.target.closest && e.target.closest('input,textarea,select,button,a,label')) return;
-      this.focusGun();
-    });
-
     this.refreshTotal();
-    // 首次进入即聚焦手动输入框，外接蓝牙扫码枪可开箱即扫
-    this.focusGun();
   },
 
   methods: {
+    /* ---------- 通用 ---------- */
     async refreshTotal() {
       try { this.totalBooks = await BookDB.count(); } catch (e) {}
     },
-
-    setStatus(t) { this.statusText = t; },
 
     showToast(text, type = 'ok', ms = 2200) {
       this.toast = { show: true, text, type };
       clearTimeout(this._toastTimer);
       this._toastTimer = setTimeout(() => (this.toast.show = false), ms);
     },
+    ok(text) { this.showToast(text, 'ok'); },
+    err(text) { this.showToast(text, 'err', 3000); },
 
     beep(freq) {
-      if (this.sound && window.beep) window.beep(freq || 900);
+      if (window.beep) window.beep(freq || 900);
     },
 
-    focusGun() {
-      this.$nextTick(() => {
-        const el = this.$refs.gun;
-        if (el) el.focus();
-      });
-    },
-
-    toggleCamera() {
-      this.cameraOn ? this.stopCamera() : this.startCamera();
-    },
-
-    async startCamera() {
+    /* ---------- 扫码 ---------- */
+    async openScan() {
+      this.scanOpen = true;
+      this.statusText = '将图书背面 ISBN 条码对准取景框';
+      await this.$nextTick();
       try {
         await this.engine.start();
-        this.cameraOn = true;
         this.torchOn = false;
         this.torchSupported = !!this.engine.torchSupported;
-        this.setStatus('扫描中… 请将图书背面 ISBN 条码对准框内');
-      } catch (err) {
-        this.showToast('摄像头启动失败：请在 https 或 localhost 下使用，并允许摄像头权限', 'err', 5000);
+      } catch (e) {
+        this.err('摄像头启动失败：请在 https 或 localhost 下使用，并允许摄像头权限');
+        this.closeScan();
       }
     },
 
-    async stopCamera() {
-      await this.engine.stop();
-      this.cameraOn = false;
+    async closeScan() {
+      try { await this.engine.stop(); } catch (e) {}
+      this.scanOpen = false;
       this.torchOn = false;
       this.torchSupported = false;
-      this.setStatus('摄像头已关闭');
     },
 
     async toggleTorch() {
       try {
         this.torchOn = await this.engine.setTorch(!this.torchOn);
-      } catch (err) {
+      } catch (e) {
         this.torchSupported = false;
         this.torchOn = false;
-        this.showToast('该设备不支持手电筒', 'err');
+        this.err('该设备不支持手电筒');
       }
     },
 
+    // 摄像头解码回调
     onDecode(text) {
-      // 摄像头只接受合法的图书 ISBN-13（978/979 开头且校验位正确），杜绝扫错码
       const norm = window.IsbnUtil.normalize(text);
       if (!norm || !norm.isbn13) {
-        this.setStatus('已忽略：不是有效的图书 ISBN 条码');
+        this.statusText = '已忽略：不是有效的图书 ISBN 条码';
         return;
       }
-      this.processIsbn(norm.isbn13, 'camera');
+      this.handleIsbn(norm.isbn13);
     },
 
-    gunSubmit() {
-      const v = this.gunInput.trim();
-      this.gunInput = '';
-      this.focusGun();
-      if (v) this.processIsbn(v, 'gun');
+    // 蓝牙扫码枪 / 手动输入回车
+    onIsbnEnter() {
+      const v = String(this.form.isbn || '').trim();
+      if (!v) return;
+      const norm = window.IsbnUtil.normalize(v);
+      if (!norm || !norm.isbn13) { this.err('不是有效的图书 ISBN 条码'); return; }
+      this.form.isbn = '';
+      this.handleIsbn(norm.isbn13);
     },
 
-    async processIsbn(raw, device) {
+    /* ---------- 查书号 → 填表 / 自动保存 ---------- */
+    async handleIsbn(isbn) {
       if (this.busy) return;
-      const norm = window.IsbnUtil.normalize(raw);
-      if (!norm) {
-        this.showToast('不是有效的图书 ISBN（需 978/979 开头且校验位正确）', 'err');
-        return;
-      }
-      const isbn = norm.isbn13 || norm.isbn10;
-
       this.busy = true;
-      if (this.engine) this.engine.pause();
+      this.engine.pause();
       try {
-        // 1) 先查本地是否已有
         const exists = await BookDB.findByIsbn(isbn);
-        if (exists) {
-          this.pending = { isbn, device };
-          this.dupBook = exists;
-          this.showDup = true;
-          this.setStatus('重复书籍：' + (exists.title || isbn));
-          this.beep(560);
+
+        // 极速连扫：已存在则直接数量 +1，继续扫下一本
+        if (exists && this.continuous) {
+          await BookDB.increment(exists.id);
+          this.sessionCount += 1;
+          this.beep(940);
+          this.ok('已存在《' + (exists.title || isbn) + '》，数量 +1');
+          this.refreshTotal();
           return;
         }
 
-        // 2) 联网查询公开接口
-        this.setStatus('联网查询中：' + isbn + ' …');
-        const res = await BookLookup.lookup(isbn);
-        this.pending = { isbn, device };
+        if (!exists) {
+          this.statusText = '联网查询中：' + isbn + ' …';
+          const res = await BookLookup.lookup(isbn);
+          this.fillForm(isbn, res.book);
+        } else {
+          this.fillFormFromBook(exists);
+        }
 
-        if (res.book) {
-          this.confirmBook = res.book;
-          if (this.continuous) {
-            await this.commit('new');
+        if (this.continuous) {
+          if (!exists && this.form.title) {
+            const saved = await this.persist();
+            this.sessionCount += 1;
+            this.beep(940);
+            this.ok('已录入《' + (saved.title || isbn) + '》');
+            this.refreshTotal();
+            this.form = blankForm();
           } else {
-            this.showConfirm = true;
-            this.setStatus('待确认入库：' + (res.book.title || isbn));
+            // 未查到公开信息：不自动保存，交给人工补全
+            if (this.scanOpen) await this.closeScan();
+            this.err('未查到该书信息，请手动补全后保存');
           }
         } else {
-          // 3) 查不到 → 弹手动录入
-          this.openManual(isbn);
+          if (this.scanOpen) await this.closeScan();
+          if (this.form.title) this.ok('已自动填入，请核对后保存');
+          else this.err('未查到该书信息，请手动补全后保存');
         }
-      } catch (err) {
-        this.showToast('查询失败：' + err.message, 'err');
-        this.setStatus('待机中，等待扫码');
-        if (this.engine) this.engine.resume();
+      } catch (e) {
+        this.err('查询失败：' + (e && e.message || e));
       } finally {
         this.busy = false;
+        this.scheduleResume();
       }
     },
 
-    openManual(isbn) {
-      this.manual = { isbn, title: '', category: '', author: '', publisher: '' };
-      this.showMore = false;
-      this.showManual = true;
-      this.setStatus('未查到信息，请手动录入：' + isbn);
-      this.$nextTick(() => {
-        const el = this.$refs.mTitle;
-        if (el) el.focus();
-      });
+    fillForm(isbn, b) {
+      b = b || {};
+      this.form = {
+        isbn,
+        title: b.title || '',
+        author: b.author || '',
+        publisher: b.publisher || '',
+        publish_year: b.publish_year || '',
+        price: (b.price == null || b.price === '') ? '' : String(b.price),
+        quantity: 1,
+        category: b.category || '',
+        note: '',
+        cover_url: b.cover_url || '',
+        source: b.source || 'manual',
+      };
     },
 
-    saveManual() {
-      const m = this.manual;
-      if (!m.title.trim()) {
-        this.showToast('请至少填写书名', 'err');
+    fillFormFromBook(book) {
+      this.form = {
+        isbn: book.isbn13 || book.isbn10 || '',
+        title: book.title || '',
+        author: book.author || '',
+        publisher: book.publisher || '',
+        publish_year: book.publish_year || '',
+        price: (book.price == null || book.price === '') ? '' : String(book.price),
+        quantity: 1,
+        category: book.category || '',
+        note: book.note || '',
+        cover_url: book.cover_url || '',
+        source: book.source || '',
+      };
+    },
+
+    // 连扫模式下给下一本留出取走书籍的时间，避免同一本被重复识别
+    scheduleResume() {
+      if (!this.scanOpen) return;
+      setTimeout(() => {
+        if (!this.scanOpen) return;
+        this.engine.resume();
+        this.statusText = '将图书背面 ISBN 条码对准取景框';
+      }, 900);
+    },
+
+    /* ---------- 保存 ---------- */
+    buildPayload() {
+      const f = this.form;
+      const raw = String(f.isbn || '').trim();
+      const norm = BookDB.normalizeIsbn(raw);
+      let isbn13 = '', isbn10 = '';
+      if (norm.length === 13) isbn13 = norm;
+      else if (norm.length === 10) isbn10 = norm;
+      else isbn13 = raw;
+
+      const num = (v) => {
+        if (v === '' || v == null) return null;
+        const n = Number(v);
+        return Number.isFinite(n) ? n : null;
+      };
+
+      return {
+        isbn13,
+        isbn10,
+        title: String(f.title || '').trim(),
+        author: String(f.author || '').trim(),
+        publisher: String(f.publisher || '').trim(),
+        publish_year: String(f.publish_year || '').trim(),
+        price: num(f.price),
+        quantity: Math.max(1, Number(f.quantity) || 1),
+        category: String(f.category || '').trim(),
+        note: String(f.note || '').trim(),
+        cover_url: f.cover_url || '',
+        source: f.source || 'manual',
+        status: 'normal',
+      };
+    },
+
+    persist() {
+      return BookDB.add(this.buildPayload());
+    },
+
+    missingFields() {
+      const f = this.form;
+      const miss = [];
+      if (!String(f.isbn || '').trim()) miss.push('书号');
+      if (!String(f.title || '').trim()) miss.push('书名');
+      if (!String(f.author || '').trim()) miss.push('作者');
+      if (!String(f.publisher || '').trim()) miss.push('出版社');
+      if (!String(f.publish_year || '').trim()) miss.push('出版日期');
+      return miss;
+    },
+
+    async save() {
+      const miss = this.missingFields();
+      if (miss.length) { this.err('请填写：' + miss.join('、')); return; }
+
+      const raw = String(this.form.isbn).trim();
+      const norm = BookDB.normalizeIsbn(raw);
+      const exists = await BookDB.findByIsbn(norm || raw);
+      if (exists) {
+        this.dupBook = exists;
+        this.showDup = true;
         return;
       }
-      this.commit('new', {
-        isbn13: m.isbn.length === 13 ? m.isbn : '',
-        isbn10: m.isbn.length === 10 ? m.isbn : '',
-        title: m.title.trim(),
-        category: m.category.trim(),
-        author: m.author.trim(),
-        publisher: m.publisher.trim(),
-        status: 'normal',
-        source: 'manual',
-      });
-    },
 
-    skipManual() { this.commit('pending'); },
-
-    async commit(action, override) {
-      const { isbn, device } = this.pending;
-      const book = override || this.confirmBook || null;
-      this.showConfirm = false;
-      this.showDup = false;
-      this.showManual = false;
-
+      this.saving = true;
       try {
-        let res;
-        if (action === 'increment') {
-          const updated = await BookDB.increment(this.dupBook.id);
-          await BookDB.addLog({ isbn13: isbn, book_id: this.dupBook.id, action: 'increment', device });
-          res = { action: 'increment', book: updated };
-        } else if (action === 'skip') {
-          await BookDB.addLog({ isbn13: isbn, book_id: this.dupBook ? this.dupBook.id : null, action: 'skip', device });
-          res = { action: 'skip', book: this.dupBook };
-        } else if (action === 'pending') {
-          const created = await BookDB.add({
-            isbn13: isbn.length === 13 ? isbn : '',
-            isbn10: isbn.length === 10 ? isbn : '',
-            title: '', status: 'pending', source: 'manual',
-          });
-          await BookDB.addLog({ isbn13: isbn, book_id: created.id, action: 'pending', device });
-          res = { action: 'pending', book: created };
-        } else {
-          const payload = Object.assign({}, book, {
-            isbn13: (book && book.isbn13) || (isbn.length === 13 ? isbn : ''),
-            isbn10: (book && book.isbn10) || (isbn.length === 10 ? isbn : ''),
-          });
-          const created = await BookDB.add(payload);
-          await BookDB.addLog({ isbn13: isbn, book_id: created.id, action: 'new', device });
-          res = { action: 'new', book: created };
-        }
-
-        let label = '';
-        if (res.action === 'new') { label = '✅ 已入库：' + ((res.book && res.book.title) || isbn); this.beep(940); }
-        else if (res.action === 'pending') { label = '⚠️ 已存为待补充书目'; this.beep(700); }
-        else if (res.action === 'increment') { label = '✅ 已存在，数量 +1'; this.beep(940); }
-        else if (res.action === 'skip') { label = '已跳过'; this.beep(520); }
-
-        if (res.action !== 'skip') this.sessionCount += 1;
-        this.logs.unshift({ isbn, title: res.book ? res.book.title : '', action: res.action });
-        this.showToast(label, res.action === 'skip' ? 'info' : 'ok');
+        const saved = await this.persist();
+        this.sessionCount += 1;
+        this.beep(940);
+        this.ok('已保存《' + (saved.title || raw) + '》');
+        this.form = blankForm();
         this.refreshTotal();
-      } catch (err) {
-        this.showToast('入库失败：' + err.message, 'err');
+      } catch (e) {
+        this.err('保存失败：' + (e && e.message || e));
       } finally {
-        this.confirmBook = null;
-        this.afterFlow();
+        this.saving = false;
       }
     },
 
-    confirmNew() { this.commit('new'); },
-
-    cancelConfirm() {
-      this.showConfirm = false;
-      this.showToast('已取消', 'info');
-      this.afterFlow();
-    },
-
-    dupInc() { this.commit('increment'); },
-
-    dupSkip() { this.commit('skip'); },
-
-    afterFlow() {
-      if (this.cameraOn && this.continuous) {
-        this.setStatus('2 秒后自动继续扫描…');
-        setTimeout(() => {
-          if (this.engine) this.engine.resume();
-          if (this.cameraOn) this.setStatus('扫描中… 请将图书背面 ISBN 条码对准框内');
-        }, 2000);
-      } else if (this.cameraOn) {
-        if (this.engine) this.engine.resume();
-        this.setStatus('扫描中… 请将图书背面 ISBN 条码对准框内');
-      } else {
-        this.setStatus('待机中，等待扫码');
-      }
-      this.focusGun();
-    },
-
-    async onFile(e) {
-      const file = e.target.files && e.target.files[0];
-      e.target.value = '';
-      if (!file) return;
-      this.setStatus('识别图片中…');
+    async dupInc() {
       try {
-        const text = await this.engine.scanFile(file);
-        if (text) {
-          this.processIsbn(text, 'image');
-        } else {
-          this.showToast('图片中未识别到条码', 'err');
-          this.setStatus('待机中，等待扫码');
-        }
-      } catch (err) {
-        this.showToast('图片识别失败：' + err, 'err');
-        this.setStatus('待机中，等待扫码');
+        await BookDB.increment(this.dupBook.id);
+        this.beep(940);
+        this.ok('已存在，数量 +1');
+        this.showDup = false;
+        this.dupBook = null;
+        this.form = blankForm();
+        this.refreshTotal();
+      } catch (e) {
+        this.err('操作失败：' + (e && e.message || e));
       }
     },
 
-    resetSession() {
-      this.sessionCount = 0;
-      this.logs = [];
-    },
-
-    actionText(a) {
-      return { new: '新增', increment: '数量+1', pending: '待补充', skip: '跳过' }[a] || a;
-    },
-    actionClass(a) {
-      return {
-        new: 'bg-green-100 text-green-700',
-        increment: 'bg-blue-100 text-blue-700',
-        pending: 'bg-amber-100 text-amber-700',
-        skip: 'bg-slate-100 text-slate-500',
-      }[a] || 'bg-slate-100 text-slate-500';
+    dupCancel() {
+      this.showDup = false;
+      this.dupBook = null;
     },
   },
 }).mount('#app');

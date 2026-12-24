@@ -1,23 +1,27 @@
-/* 书架盘点页 Vue 逻辑（IndexedDB 版本） */
+/* 书籍列表页：搜索筛选 / 批量管理 / 详情编辑 / 导出下载（数据来自本机 IndexedDB） */
 const { createApp } = Vue;
+
+function emptyForm() {
+  return {
+    isbn: '', title: '', author: '', publisher: '', publish_year: '',
+    price: '', quantity: 1, category: '', note: '', cover_url: '',
+  };
+}
 
 createApp({
   data() {
     return {
-      stats: { titles: 0, total_copies: 0, pending: 0, read: 0, total_spent: 0 },
       items: [],
-      total: 0,
-      page: 1,
-      pageSize: 50,
+      libraryCount: 0,
       keyword: '',
-      status: '',
-      reading: '',
-      sort: 'created_desc',
       loading: false,
-      showEdit: false,
-      form: {},
+      manage: false,
+      selected: [],
       showDetail: false,
-      detail: {},
+      editingId: null,
+      editingCreatedAt: '',
+      editingSource: '',
+      form: emptyForm(),
       showImport: false,
       importFile: null,
       importing: false,
@@ -26,147 +30,208 @@ createApp({
   },
 
   computed: {
-    maxPage() {
-      return Math.max(1, Math.ceil(this.total / this.pageSize));
+    allSelected() {
+      return this.items.length > 0 && this.selected.length === this.items.length;
     },
   },
 
   mounted() {
+    this._timer = null;
     this._toastTimer = null;
-    this.loadStats();
-    this.reload();
+    this.refresh();
   },
 
   methods: {
-    showToast(text, type = 'ok', ms = 2000) {
+    /* ---------- 通用 ---------- */
+    showToast(text, type = 'ok', ms = 2200) {
       this.toast = { show: true, text, type };
       clearTimeout(this._toastTimer);
       this._toastTimer = setTimeout(() => (this.toast.show = false), ms);
     },
+    ok(text) { this.showToast(text, 'ok'); },
+    err(text) { this.showToast(text, 'err', 3200); },
 
-    async loadStats() {
-      try { this.stats = await BookDB.stats(); } catch (e) {}
+    async refresh() {
+      try { this.libraryCount = await BookDB.count(); } catch (e) {}
+      await this.loadList();
     },
 
-    async reload() {
-      this.page = 1;
-      await this.fetch();
-    },
-
-    async fetch() {
+    async loadList() {
       this.loading = true;
       try {
-        const res = await BookDB.list({
-          keyword: this.keyword,
-          status: this.status,
-          reading_status: this.reading,
-          sort: this.sort,
-          page: this.page,
-          page_size: this.pageSize,
-        });
+        const res = await BookDB.list({ keyword: this.keyword, sort: 'created_desc', page: 1, page_size: 100000 });
         this.items = res.items;
-        this.total = res.total;
+        const ids = this.items.map((b) => b.id);
+        this.selected = this.selected.filter((id) => ids.indexOf(id) >= 0);
       } catch (e) {
-        this.showToast('加载失败：' + e.message, 'err');
+        this.err('加载失败：' + (e && e.message || e));
       } finally {
         this.loading = false;
       }
     },
 
-    goto(p) {
-      if (p < 1 || p > this.maxPage) return;
-      this.page = p;
-      this.fetch();
-      window.scrollTo({ top: 0, behavior: 'smooth' });
+    onSearchInput() {
+      clearTimeout(this._timer);
+      this._timer = setTimeout(() => this.loadList(), 200);
+    },
+    doSearch() {
+      clearTimeout(this._timer);
+      this.loadList();
     },
 
-    filterPending() {
-      this.status = 'pending';
-      this.reload();
+    /* ---------- 批量管理 ---------- */
+    toggleBatch() {
+      this.manage = !this.manage;
+      if (!this.manage) this.selected = [];
+    },
+    isSelected(id) { return this.selected.indexOf(id) >= 0; },
+    toggleSelect(id) {
+      const i = this.selected.indexOf(id);
+      if (i >= 0) this.selected.splice(i, 1);
+      else this.selected.push(id);
+    },
+    selectAll() {
+      this.selected = this.allSelected ? [] : this.items.map((b) => b.id);
     },
 
-    openEdit(b) {
-      this.form = Object.assign({}, b);
-      this.showEdit = true;
-    },
-
-    // —— 详情视图 ——
-    openDetail(b) {
-      this.detail = b;
-      this.showDetail = true;
-    },
-
-    editFromDetail() {
-      const b = this.detail;
-      this.showDetail = false;
-      this.openEdit(b);
-    },
-
-    async removeFromDetail() {
-      const ok = await this.removeBook(this.detail);
-      if (ok) this.showDetail = false;
-    },
-
-    async save() {
+    async batchDelete() {
+      if (!this.selected.length) { this.err('请先选择书籍'); return; }
+      if (!confirm('确定删除选中的 ' + this.selected.length + ' 本书吗？')) return;
       try {
-        await BookDB.update(this.form.id, {
-          title: this.form.title,
-          author: this.form.author,
-          publisher: this.form.publisher,
-          publish_year: this.form.publish_year,
-          pages: this.form.pages,
-          price: this.form.price,
-          category: this.form.category,
-          quantity: this.form.quantity,
-          location: this.form.location,
-          status: this.form.status,
-          reading_status: this.form.reading_status,
-          purchase_date: this.form.purchase_date,
-          purchase_channel: this.form.purchase_channel,
-          purchase_price: this.form.purchase_price,
-          note: this.form.note,
-        });
-        this.showEdit = false;
-        this.showToast('已保存');
-        await this.loadStats();
-        await this.fetch();
+        await BookDB.removeMany(this.selected.slice());
+        this.ok('已删除 ' + this.selected.length + ' 本');
+        this.selected = [];
+        this.manage = false;
+        await this.refresh();
       } catch (e) {
-        this.showToast('保存失败：' + e.message, 'err');
+        this.err('删除失败：' + (e && e.message || e));
       }
     },
 
+    async batchNote() {
+      if (!this.selected.length) { this.err('请先选择书籍'); return; }
+      const note = prompt('请输入要写入的备注（如：客厅书柜第2层）', '');
+      if (note === null) return;
+      try {
+        await Promise.all(this.selected.map((id) => BookDB.update(id, { note: note.trim() })));
+        this.ok('已更新 ' + this.selected.length + ' 本的备注');
+        this.selected = [];
+        this.manage = false;
+        await this.refresh();
+      } catch (e) {
+        this.err('操作失败：' + (e && e.message || e));
+      }
+    },
+
+    /* ---------- 卡片交互 ---------- */
+    onCardTap(b) {
+      if (this.manage) this.toggleSelect(b.id);
+      else this.openDetail(b);
+    },
+
+    /* ---------- 详情 / 编辑 ---------- */
+    openDetail(b) {
+      this.editingId = b.id;
+      this.editingCreatedAt = b.created_at;
+      this.editingSource = this.sourceText(b.source);
+      this.form = {
+        isbn: b.isbn13 || b.isbn10 || '',
+        title: b.title || '',
+        author: b.author || '',
+        publisher: b.publisher || '',
+        publish_year: b.publish_year || '',
+        price: (b.price == null || b.price === '') ? '' : String(b.price),
+        quantity: Number(b.quantity) || 1,
+        category: b.category || '',
+        note: b.note || '',
+        cover_url: b.cover_url || '',
+      };
+      this.showDetail = true;
+    },
+
+    async saveDetail() {
+      if (!String(this.form.title || '').trim()) { this.err('请填写书名'); return; }
+      const raw = String(this.form.isbn || '').trim();
+      const norm = BookDB.normalizeIsbn(raw);
+      let isbn13 = '', isbn10 = '';
+      if (norm.length === 13) isbn13 = norm;
+      else if (norm.length === 10) isbn10 = norm;
+      else isbn13 = raw;
+
+      const num = (v) => {
+        if (v === '' || v == null) return null;
+        const n = Number(v);
+        return Number.isFinite(n) ? n : null;
+      };
+
+      try {
+        await BookDB.update(this.editingId, {
+          isbn13,
+          isbn10,
+          title: String(this.form.title || '').trim(),
+          author: String(this.form.author || '').trim(),
+          publisher: String(this.form.publisher || '').trim(),
+          publish_year: String(this.form.publish_year || '').trim(),
+          price: num(this.form.price),
+          quantity: Math.max(1, Number(this.form.quantity) || 1),
+          category: String(this.form.category || '').trim(),
+          note: String(this.form.note || '').trim(),
+        });
+        this.showDetail = false;
+        this.ok('已保存');
+        await this.refresh();
+      } catch (e) {
+        this.err('保存失败：' + (e && e.message || e));
+      }
+    },
+
+    async removeFromDetail() {
+      const ok = await this.removeBook({ id: this.editingId, title: this.form.title });
+      if (ok) this.showDetail = false;
+    },
+
     async removeBook(b) {
-      if (!confirm('确定删除《' + (b.title || b.isbn13) + '》吗？')) return false;
+      if (!confirm('确定删除《' + (b.title || b.isbn13 || '') + '》吗？')) return false;
       try {
         await BookDB.remove(b.id);
-        this.showToast('已删除');
-        await this.loadStats();
-        await this.fetch();
+        this.ok('已删除');
+        await this.refresh();
         return true;
       } catch (e) {
-        this.showToast('删除失败：' + e.message, 'err');
+        this.err('删除失败：' + (e && e.message || e));
         return false;
       }
     },
 
-    // —— 备份导出 / 导入 ——
-    async exportExcel() {
-      if (!this.stats.titles) { this.showToast('书架为空，无需导出', 'info'); return; }
+    /* ---------- 导出下载 ---------- */
+    async downloadExcel() {
+      if (!this.libraryCount) { this.err('书架为空，暂无可下载的书籍'); return; }
       try {
         const n = await BookBackup.exportExcel();
-        this.showToast('已导出 Excel，共 ' + n + ' 条');
+        this.ok('已下载 Excel，共 ' + n + ' 条');
       } catch (e) {
-        this.showToast('导出失败：' + e.message, 'err', 4000);
+        this.err('导出失败：' + (e && e.message || e));
       }
     },
 
+    async downloadCsv() {
+      if (!this.libraryCount) { this.err('书架为空，暂无可下载的书籍'); return; }
+      try {
+        const n = await BookBackup.exportCsv();
+        this.ok('已下载 CSV，共 ' + n + ' 条');
+      } catch (e) {
+        this.err('导出失败：' + (e && e.message || e));
+      }
+    },
+
+    /* ---------- 备份 / 恢复 ---------- */
     async exportJson() {
-      if (!this.stats.titles) { this.showToast('书架为空，无需导出', 'info'); return; }
+      if (!this.libraryCount) { this.err('书架为空，暂无可备份的数据'); return; }
       try {
         const n = await BookBackup.exportJson();
-        this.showToast('已导出 JSON 备份，共 ' + n + ' 条');
+        this.ok('已导出 JSON 备份，共 ' + n + ' 条');
       } catch (e) {
-        this.showToast('导出失败：' + e.message, 'err', 4000);
+        this.err('导出失败：' + (e && e.message || e));
       }
     },
 
@@ -184,32 +249,19 @@ createApp({
       this.importing = true;
       try {
         const r = await BookBackup.importFile(this.importFile, replace);
-        this.showToast('导入完成：' + r.books + ' 条书目');
-        await this.loadStats();
-        await this.fetch();
+        this.ok('导入完成：' + r.books + ' 条书目');
+        await this.refresh();
       } catch (err) {
-        this.showToast('导入失败：' + err.message, 'err', 4500);
+        this.err('导入失败：' + (err && err.message || err));
       } finally {
         this.importing = false;
         this.importFile = null;
       }
     },
 
-    statusText(s) {
-      return { normal: '正常', pending: '待补充', lent: '已借出' }[s] || s;
-    },
-    statusClass(s) {
-      return {
-        normal: 'bg-green-100 text-green-700',
-        pending: 'bg-amber-100 text-amber-700',
-        lent: 'bg-blue-100 text-blue-700',
-      }[s] || 'bg-slate-100 text-slate-600';
-    },
-    readingText(r) {
-      return { unread: '未读', reading: '在读', read: '已读' }[r] || r;
-    },
+    /* ---------- 展示辅助 ---------- */
     sourceText(s) {
-      return { douban: '豆瓣', google: 'Google Books', openlibrary: 'Open Library', manual: '手动录入' }[s] || s || '—';
+      return { google: 'Google Books', openlibrary: 'Open Library', manual: '手动录入', import: '导入备份', douban: '豆瓣' }[s] || s || '';
     },
     fmtTime(v) {
       if (!v) return '—';
