@@ -16,6 +16,8 @@ createApp({
       loading: false,
       showEdit: false,
       form: {},
+      showDetail: false,
+      detail: {},
       showImport: false,
       importFile: null,
       importing: false,
@@ -88,6 +90,23 @@ createApp({
       this.showEdit = true;
     },
 
+    // —— 详情视图 ——
+    openDetail(b) {
+      this.detail = b;
+      this.showDetail = true;
+    },
+
+    editFromDetail() {
+      const b = this.detail;
+      this.showDetail = false;
+      this.openEdit(b);
+    },
+
+    async removeFromDetail() {
+      const ok = await this.removeBook(this.detail);
+      if (ok) this.showDetail = false;
+    },
+
     async save() {
       try {
         await BookDB.update(this.form.id, {
@@ -117,14 +136,16 @@ createApp({
     },
 
     async removeBook(b) {
-      if (!confirm('确定删除《' + (b.title || b.isbn13) + '》吗？')) return;
+      if (!confirm('确定删除《' + (b.title || b.isbn13) + '》吗？')) return false;
       try {
         await BookDB.remove(b.id);
         this.showToast('已删除');
         await this.loadStats();
         await this.fetch();
+        return true;
       } catch (e) {
         this.showToast('删除失败：' + e.message, 'err');
+        return false;
       }
     },
 
@@ -186,6 +207,16 @@ createApp({
     },
     readingText(r) {
       return { unread: '未读', reading: '在读', read: '已读' }[r] || r;
+    },
+    sourceText(s) {
+      return { google: 'Google Books', openlibrary: 'Open Library', manual: '手动录入' }[s] || s || '—';
+    },
+    fmtTime(v) {
+      if (!v) return '—';
+      const d = new Date(v);
+      if (isNaN(d.getTime())) return String(v);
+      const p = (n) => String(n).padStart(2, '0');
+      return d.getFullYear() + '-' + p(d.getMonth() + 1) + '-' + p(d.getDate()) + ' ' + p(d.getHours()) + ':' + p(d.getMinutes());
     },
   },
 }).mount('#app');

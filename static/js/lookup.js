@@ -20,14 +20,17 @@
   const clean = (v) => String(v == null ? '' : v).replace(/\s+/g, ' ').trim();
   const year4 = (v) => { const m = String(v || '').match(/(18|19|20)\d{2}/); return m ? m[0] : ''; };
   const https = (u) => (u ? String(u).replace(/^http:\/\//i, 'https://') : '');
+  const hasCjk = (s) => /[\u4e00-\u9fff]/.test(String(s || ''));
 
   // —— 数据源 1：Google Books ——
   async function googleBooks(isbn) {
     const url = 'https://www.googleapis.com/books/v1/volumes?q=isbn:' + encodeURIComponent(isbn) +
-      '&country=US&maxResults=1';
+      '&country=US&maxResults=20';
     const data = await getJson(url);
-    const it = (data.items || [])[0];
-    if (!it) return null;
+    const items = data.items || [];
+    if (!items.length) return null;
+    // 同一 ISBN 可能返回多个版本：优先选标题为中文的条目，避免国内书显示成英文
+    const it = items.find((x) => hasCjk((x.volumeInfo || {}).title) || hasCjk((x.volumeInfo || {}).subtitle)) || items[0];
     const v = it.volumeInfo || {};
     const ids = v.industryIdentifiers || [];
     const pick = (t) => { const f = ids.find((x) => x.type === t); return f ? f.identifier : ''; };
