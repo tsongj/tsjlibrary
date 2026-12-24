@@ -1,5 +1,6 @@
 /* 图书信息查询：纯前端直连免费公开接口
  * 1) Google Books API  2) Open Library API
+ * 两个源并行查询后择优：优先标题含中文的结果，避免国内书显示成英文；
  * 查询失败或查不到时由页面弹出「手动录入」框兜底。
  */
 (function () {
@@ -53,24 +54,48 @@
 
   // —— 数据源 2：Open Library ——
   async function openLibrary(isbn) {
-    const url = 'https://openlibrary.org/api/books?bibkeys=ISBN:' + encodeURIComponent(isbn) +
-      '&format=json&jscmd=data';
-    const data = await getJson(url);
-    const b = data && data['ISBN:' + isbn];
-    if (!b) return null;
-    const cover = b.cover || {};
+    // 精确查询
+    try {
+      const url = 'https://openlibrary.org/api/books?bibkeys=ISBN:' + encodeURIComponent(isbn) +
+        '&format=json&jscmd=data';
+      const data = await getJson(url);
+      const b = data && data['ISBN:' + isbn];
+      if (b && b.title) {
+        const cover = b.cover || {};
+        return {
+          isbn13: isbn.length === 13 ? isbn : '',
+          isbn10: isbn.length === 10 ? isbn : '',
+          title: clean(b.title),
+          subtitle: clean(b.subtitle),
+          author: clean((b.authors || []).map((a) => a.name).join(', ')),
+          publisher: clean((b.publishers || []).map((p) => p.name).join(', ')),
+          publish_year: year4(b.publish_date),
+          pages: b.number_of_pages || null,
+          price: null,
+          cover_url: cover.large || cover.medium || cover.small || '',
+          category: clean(((b.subjects || [])[0] || {}).name),
+          source: 'openlibrary',
+        };
+      }
+    } catch (e) { /* 继续尝试搜索接口 */ }
+
+    // 搜索接口兜底（覆盖更多中文版本）
+    const s = await getJson('https://openlibrary.org/search.json?q=isbn:' + encodeURIComponent(isbn) +
+      '&fields=title,subtitle,author_name,publisher,first_publish_year,number_of_pages_median,cover_i&limit=1');
+    const d = (s.docs || [])[0];
+    if (!d || !d.title) return null;
     return {
       isbn13: isbn.length === 13 ? isbn : '',
       isbn10: isbn.length === 10 ? isbn : '',
-      title: clean(b.title),
-      subtitle: clean(b.subtitle),
-      author: clean((b.authors || []).map((a) => a.name).join(', ')),
-      publisher: clean((b.publishers || []).map((p) => p.name).join(', ')),
-      publish_year: year4(b.publish_date),
-      pages: b.number_of_pages || null,
+      title: clean(d.title),
+      subtitle: clean(d.subtitle),
+      author: clean((d.author_name || []).join(', ')),
+      publisher: clean((d.publisher || []).slice(0, 2).join(', ')),
+      publish_year: d.first_publish_year || '',
+      pages: d.number_of_pages_median || null,
       price: null,
-      cover_url: cover.large || cover.medium || cover.small || '',
-      category: clean(((b.subjects || [])[0] || {}).name),
+      cover_url: d.cover_i ? 'https://covers.openlibrary.org/b/id/' + d.cover_i + '-L.jpg' : '',
+      category: '',
       source: 'openlibrary',
     };
   }
@@ -80,22 +105,44 @@
     { key: 'openlibrary', label: 'Open Library', run: openLibrary },
   ];
 
-  // 依次尝试各数据源，返回 { book, source, errors }
+  // 结果打分：中文标题优先，其次信息完整度
+  function score(b) {
+    let s = 0;
+    if (hasCjk(b.title)) s += 100;
+    if (b.cover_url) s += 20;
+    if (b.author) s += 8;
+    if (b.publisher) s += 4;
+    if (b.pages) s += 3;
+    if (b.publish_year) s += 2;
+    return s;
+  }
+
+  // 两个源并行查询，择优返回 { book, source, errors }
   async function lookup(isbn) {
     const key = String(isbn || '').toUpperCase().replace(/[^0-9X]/g, '');
     if (key.length !== 10 && key.length !== 13) {
       return { book: null, source: null, errors: ['ISBN 长度不正确'] };
     }
+
     const errors = [];
-    for (const p of PROVIDERS) {
-      try {
-        const book = await p.run(key);
-        if (book && book.title) return { book, source: p.key, errors };
-      } catch (e) {
-        errors.push(p.label + '：' + (e && e.name === 'AbortError' ? '请求超时' : (e && e.message) || '不可达'));
-      }
+    const settled = await Promise.all(PROVIDERS.map((p) => p.run(key).catch((e) => {
+      errors.push(p.label + '：' + (e && e.name === 'AbortError' ? '请求超时' : (e && e.message) || '不可达'));
+      return null;
+    })));
+
+    const candidates = settled
+      .map((book, i) => (book && book.title ? { book, source: PROVIDERS[i].key } : null))
+      .filter(Boolean);
+    if (!candidates.length) return { book: null, source: null, errors };
+
+    candidates.sort((a, b) => score(b.book) - score(a.book));
+    const best = candidates[0];
+    // 用另一个源的封面补全
+    if (!best.book.cover_url) {
+      const withCover = candidates.find((c) => c.book.cover_url);
+      if (withCover) best.book.cover_url = withCover.book.cover_url;
     }
-    return { book: null, source: null, errors };
+    return { book: best.book, source: best.source, errors };
   }
 
   window.BookLookup = { lookup, PROVIDERS };
