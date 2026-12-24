@@ -79,6 +79,26 @@ jobs:
           HOME: /root
         run: bubblewrap update --skipVersionUpgrade
 
+      # 生成的项目需要 build-tools;35.0.0，镜像里没有且 SDK 许可未接受，
+      # Gradle 自动安装时会因许可未接受而失败。这里先接受许可并装好 build-tools。
+      - name: Accept Android SDK licenses & install build-tools
+        env:
+          HOME: /root
+          JAVA_HOME: /usr/lib/jvm/java-17-openjdk-amd64
+        run: |
+          SDKMANAGER="$(find /root/.bubblewrap/android_sdk -type f -name sdkmanager 2>/dev/null | head -n1)"
+          if [ -z "$SDKMANAGER" ]; then
+            SDKMANAGER="$(find / -type f -name sdkmanager 2>/dev/null | head -n1)"
+          fi
+          echo "sdkmanager => $SDKMANAGER"
+          export PATH="$(dirname "$SDKMANAGER"):$PATH"
+          yes | sdkmanager --licenses || true
+          sdkmanager "build-tools;35.0.0" "platform-tools" || true
+          echo "--- build-tools ---"
+          ls -la /root/.bubblewrap/android_sdk/build-tools || true
+          echo "--- licenses ---"
+          ls -la /root/.bubblewrap/android_sdk/licenses || true
+
       - name: Build signed APK / AAB
         env:
           HOME: /root
