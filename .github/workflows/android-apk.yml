@@ -80,24 +80,31 @@ jobs:
         run: bubblewrap update --skipVersionUpgrade
 
       # 生成的项目需要 build-tools;35.0.0，镜像里没有且 SDK 许可未接受，
-      # Gradle 自动安装时会因许可未接受而失败。这里先接受许可并装好 build-tools。
+      # Gradle 自动安装时会因许可未接受而失败。这里直接写入许可文件并装好 build-tools。
       - name: Accept Android SDK licenses & install build-tools
         env:
           HOME: /root
           JAVA_HOME: /usr/lib/jvm/java-17-openjdk-amd64
         run: |
-          SDKMANAGER="$(find /root/.bubblewrap/android_sdk -type f -name sdkmanager 2>/dev/null | head -n1)"
-          if [ -z "$SDKMANAGER" ]; then
-            SDKMANAGER="$(find / -type f -name sdkmanager 2>/dev/null | head -n1)"
+          SDK="$(grep -o '"androidSdkPath"[^,}]*' /root/.bubblewrap/config.json 2>/dev/null | sed 's/.*"androidSdkPath"[": ]*//; s/"//g')"
+          if [ -z "$SDK" ] || [ ! -d "$SDK" ]; then SDK=/root/.bubblewrap/android_sdk; fi
+          echo "::error::SDK=$SDK ; config=$(tr -d '\n' < /root/.bubblewrap/config.json)"
+
+          mkdir -p "$SDK/licenses"
+          printf '\n8933bad161af4178b1185d1a37fbf41ea5269c55\nd56f5187479451eabf01fb78af6dfcb131a6481e\n24333f8a63b6825ea9c5514f83c2829b004d1fee\n' > "$SDK/licenses/android-sdk-license"
+          printf '\n84831b9409646a918e30573bab4c9c91346d8abd\n' > "$SDK/licenses/android-sdk-preview-license"
+          echo "::error::licenses=$(ls "$SDK/licenses" 2>&1 | tr '\n' ',')"
+
+          SM="$(find "$SDK" -type f -name sdkmanager 2>/dev/null | head -n1)"
+          if [ -z "$SM" ]; then SM="$(find / -type f -name sdkmanager 2>/dev/null | head -n1)"; fi
+          echo "::error::sdkmanager=$SM"
+          if [ -n "$SM" ]; then
+            export PATH="$(dirname "$SM"):$PATH"
+            yes | sdkmanager --sdk_root="$SDK" --licenses > sdklic.log 2>&1 || true
+            sdkmanager --sdk_root="$SDK" "build-tools;35.0.0" >> sdklic.log 2>&1 || true
+            echo "::error::sdkmanager-tail=$(tail -n 6 sdklic.log | tr '\n' '|' | tr -d '\r')"
           fi
-          echo "sdkmanager => $SDKMANAGER"
-          export PATH="$(dirname "$SDKMANAGER"):$PATH"
-          yes | sdkmanager --licenses || true
-          sdkmanager "build-tools;35.0.0" "platform-tools" || true
-          echo "--- build-tools ---"
-          ls -la /root/.bubblewrap/android_sdk/build-tools || true
-          echo "--- licenses ---"
-          ls -la /root/.bubblewrap/android_sdk/licenses || true
+          echo "::error::build-tools=$(ls "$SDK/build-tools" 2>&1 | tr '\n' ',')"
 
       - name: Build signed APK / AAB
         env:
