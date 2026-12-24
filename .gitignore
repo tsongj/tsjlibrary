@@ -6,3 +6,19 @@
 Thumbs.db
 .idea/
 .vscode/
+
+# Bubblewrap / TWA 本地构建产物（由 twa-manifest.json 生成，无需入库）
+/app/
+/gradle/
+/gradlew
+/gradlew.bat
+/build.gradle
+/settings.gradle
+/gradle.properties
+/manifest-checksum.txt
+/store_icon.png
+*.apk
+*.aab
+/app-release-*.apk
+/android.keystore
+/assetlinks.json

@@ -1,0 +1,116 @@
+name: Build Android APK (TWA)
+
+# 触发方式：
+#  - 在仓库 Actions 页面手动点击 “Run workflow”（推荐）
+#  - 或修改并推送 twa-manifest.json 时自动构建
+on:
+  workflow_dispatch:
+  push:
+    branches: [ main ]
+    paths:
+      - 'twa-manifest.json'
+      - '.github/workflows/android-apk.yml'
+
+permissions:
+  contents: write   # 用于把 APK 附到 Release，手机可直接下载
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    # 官方镜像：已预装 Node + JDK17 + Android SDK + bubblewrap CLI
+    container:
+      image: ghcr.io/googlechromelabs/bubblewrap:latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Ensure zstd (cache 依赖)
+        run: command -v zstd >/dev/null 2>&1 || (apt-get update -qq && apt-get install -y -qq zstd) || true
+
+      # 复用同一把签名密钥，保证每次构建签名一致（新 APK 可直接覆盖安装）
+      - name: Restore signing keystore
+        id: kscache
+        continue-on-error: true
+        uses: actions/cache@v4
+        with:
+          path: android.keystore
+          key: apk-keystore-v1
+
+      - name: Locate keytool
+        run: |
+          KT="$(command -v keytool || true)"
+          if [ -z "$KT" ] && [ -n "$JAVA_HOME" ] && [ -x "$JAVA_HOME/bin/keytool" ]; then
+            KT="$JAVA_HOME/bin/keytool"
+          fi
+          if [ -z "$KT" ] && [ -x /usr/lib/jvm/java-17-openjdk-amd64/bin/keytool ]; then
+            KT="/usr/lib/jvm/java-17-openjdk-amd64/bin/keytool"
+          fi
+          if [ -z "$KT" ]; then
+            KT="$(find / -type f -name keytool 2>/dev/null | head -n1)"
+          fi
+          if [ -z "$KT" ]; then echo "找不到 keytool，请检查镜像"; exit 1; fi
+          echo "KEYTOOL=$KT" >> "$GITHUB_ENV"
+          echo "keytool => $KT"
+
+      - name: Create signing keystore (首次运行生成，之后复用)
+        if: steps.kscache.outputs.cache-hit != 'true'
+        run: |
+          "$KEYTOOL" -genkeypair -v \
+            -keystore android.keystore -storetype JKS \
+            -alias android -keyalg RSA -keysize 2048 -validity 10000 \
+            -storepass android -keypass android \
+            -dname "CN=TSJ Library, OU=Personal, O=Personal, L=Beijing, ST=Beijing, C=CN"
+
+      # 先从 twa-manifest.json 生成 Android 工程（并写 manifest-checksum.txt，
+      # 这样 build 不会再弹“是否更新工程”的交互提示）
+      - name: Generate Android project
+        run: bubblewrap update --skipVersionUpgrade
+
+      - name: Build signed APK / AAB
+        env:
+          BUBBLEWRAP_KEYSTORE_PASSWORD: android
+          BUBBLEWRAP_KEY_PASSWORD: android
+        run: bubblewrap build --skipPwaValidation
+
+      - name: Generate Digital Asset Links file
+        run: |
+          FP="$( "$KEYTOOL" -list -v -keystore android.keystore -alias android -storepass android \
+                 | grep -i 'SHA256:' | head -n1 | sed 's/.*SHA256:[[:space:]]*//' | tr -d ' \r' )"
+          echo "SHA-256: $FP"
+          cat > assetlinks.json <<EOF
+          [
+            {
+              "relation": ["delegate_permission/common.handle_all_urls"],
+              "target": {
+                "namespace": "android_app",
+                "package_name": "io.github.tsongj.tsjlibrary",
+                "sha256_cert_fingerprints": ["$FP"]
+              }
+            }
+          ]
+          EOF
+          cat assetlinks.json
+
+      - name: Upload artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: tsjlibrary-apk
+          path: |
+            app-release-signed.apk
+            app-release-bundle.aab
+            assetlinks.json
+          if-no-files-found: error
+
+      - name: Publish to Release (tag: apk-latest)
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: apk-latest
+          name: 藏书盘点 APK (latest)
+          body: |
+            自动构建的 Android 安装包（TWA）。
+            手机下载 app-release-signed.apk 直接安装即可。
+          files: |
+            app-release-signed.apk
+            assetlinks.json
+          make_latest: true

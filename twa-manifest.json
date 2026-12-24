@@ -1,0 +1,41 @@
+{
+  "packageId": "io.github.tsongj.tsjlibrary",
+  "host": "tsongj.github.io",
+  "name": "家庭藏书盘点",
+  "launcherName": "藏书盘点",
+  "display": "standalone",
+  "orientation": "portrait",
+  "themeColor": "#4F46E5",
+  "themeColorDark": "#000000",
+  "navigationColor": "#4F46E5",
+  "navigationColorDark": "#000000",
+  "navigationDividerColor": "#4F46E5",
+  "navigationDividerColorDark": "#000000",
+  "backgroundColor": "#4F46E5",
+  "enableNotifications": false,
+  "enableSiteSettingsShortcut": true,
+  "startUrl": "/tsjlibrary/",
+  "iconUrl": "https://tsongj.github.io/tsjlibrary/icons/icon-512.png",
+  "maskableIconUrl": "https://tsongj.github.io/tsjlibrary/icons/icon-maskable-512.png",
+  "webManifestUrl": "https://tsongj.github.io/tsjlibrary/manifest.json",
+  "splashScreenFadeOutDuration": 300,
+  "fallbackType": "customtabs",
+  "minSdkVersion": 24,
+  "isChromeOSOnly": false,
+  "isMetaQuest": false,
+  "appVersion": "1.0.0",
+  "appVersionCode": 1,
+  "generatorApp": "bubblewrap-cli",
+  "signingKey": {
+    "path": "./android.keystore",
+    "alias": "android"
+  },
+  "features": {},
+  "alphaDependencies": {
+    "enabled": false
+  },
+  "fingerprints": [],
+  "additionalTrustedOrigins": [],
+  "retainedBundles": [],
+  "shortcuts": []
+}
