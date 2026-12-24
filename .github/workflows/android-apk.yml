@@ -84,7 +84,16 @@ jobs:
           HOME: /root
           BUBBLEWRAP_KEYSTORE_PASSWORD: android
           BUBBLEWRAP_KEY_PASSWORD: android
-        run: bubblewrap build --skipPwaValidation
+        run: |
+          if ! bubblewrap build --skipPwaValidation > build.log 2>&1; then
+            echo "===== bubblewrap build 失败，关键日志行（以 annotation 形式显示） ====="
+            grep -a -iE "error|fail|exception|could not|unable|denied|not found|no such|licen|warning|what went wrong|> task|sdkmanager|build-tools" build.log \
+              | tail -n 12 | tr -d '\r' | sed 's/%/%25/g; s/^/::error::/' || true
+            echo "===== 末尾 40 行 ====="
+            tail -n 40 build.log
+            exit 1
+          fi
+          tail -n 3 build.log
 
       - name: Generate Digital Asset Links file
         run: |
