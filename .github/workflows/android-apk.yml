@@ -102,7 +102,7 @@ jobs:
             assetlinks.json
           if-no-files-found: error
 
-      - name: Publish to Release (tag: apk-latest)
+      - name: Publish to Release (apk-latest)
         uses: softprops/action-gh-release@v2
         with:
           tag_name: apk-latest
