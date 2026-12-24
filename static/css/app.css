@@ -31,19 +31,54 @@ header {
   display: none;
 }
 
-/* 扫描线动效 */
-.scan-line {
+/* 扫码取景框 + 红色激光线 */
+.scan-overlay {
   position: absolute;
-  left: 10%;
-  right: 10%;
-  height: 2px;
-  background: linear-gradient(90deg, transparent, #4f46e5, transparent);
-  animation: scanmove 1.8s ease-in-out infinite;
+  inset: 0;
+  pointer-events: none;
 }
-@keyframes scanmove {
-  0% { top: 18%; }
-  50% { top: 78%; }
-  100% { top: 18%; }
+.scan-frame {
+  position: absolute;
+  left: 6%;
+  right: 6%;
+  top: 50%;
+  transform: translateY(-50%);
+  height: 38%;
+  min-height: 96px;
+}
+.scan-frame .corner {
+  position: absolute;
+  width: 26px;
+  height: 26px;
+  border: 3px solid #f43f5e;
+}
+.scan-frame .tl { top: 0; left: 0; border-right: 0; border-bottom: 0; border-top-left-radius: 8px; }
+.scan-frame .tr { top: 0; right: 0; border-left: 0; border-bottom: 0; border-top-right-radius: 8px; }
+.scan-frame .bl { bottom: 0; left: 0; border-right: 0; border-top: 0; border-bottom-left-radius: 8px; }
+.scan-frame .br { bottom: 0; right: 0; border-left: 0; border-top: 0; border-bottom-right-radius: 8px; }
+.scan-laser {
+  position: absolute;
+  left: 4px;
+  right: 4px;
+  height: 2px;
+  background: linear-gradient(90deg, transparent, #ef4444, transparent);
+  box-shadow: 0 0 8px 2px rgba(239, 68, 68, 0.8);
+  animation: lasermove 1.8s ease-in-out infinite;
+}
+@keyframes lasermove {
+  0% { top: 8%; }
+  50% { top: 92%; }
+  100% { top: 8%; }
+}
+.scan-hint {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 6px;
+  text-align: center;
+  color: #fff;
+  font-size: 12px;
+  text-shadow: 0 1px 3px rgba(0, 0, 0, 0.8);
 }
 
 /* toast 动画 */

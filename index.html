@@ -73,23 +73,39 @@
 
     <!-- 摄像头扫码 -->
     <div class="bg-white rounded-xl shadow-sm p-4">
-      <div class="flex items-center justify-between mb-2">
+      <div class="flex items-center justify-between mb-2 gap-2">
         <h2 class="font-semibold text-slate-700">摄像头扫码</h2>
-        <button @click="toggleCamera"
-                class="px-3 py-1.5 rounded-lg text-sm font-medium text-white"
-                :class="cameraOn ? 'bg-rose-500' : 'bg-indigo-600'">
-          {{ cameraOn ? '关闭摄像头' : '开启摄像头' }}
-        </button>
+        <div class="flex items-center gap-2">
+          <button v-if="cameraOn && torchSupported" @click="toggleTorch"
+                  class="px-3 py-1.5 rounded-lg text-sm font-medium border"
+                  :class="torchOn ? 'bg-amber-400 border-amber-400 text-slate-900' : 'bg-white border-slate-300 text-slate-600'">
+            {{ torchOn ? '🔦 已开' : '🔦 手电筒' }}
+          </button>
+          <button @click="toggleCamera"
+                  class="px-3 py-1.5 rounded-lg text-sm font-medium text-white"
+                  :class="cameraOn ? 'bg-rose-500' : 'bg-indigo-600'">
+            {{ cameraOn ? '关闭摄像头' : '开启摄像头' }}
+          </button>
+        </div>
       </div>
-      <div class="relative">
-        <div id="reader" class="rounded-lg overflow-hidden bg-slate-900/5 min-h-[160px]"></div>
-        <div v-if="cameraOn" class="scan-line rounded"></div>
-        <div v-else class="absolute inset-0 flex items-center justify-center text-sm text-slate-400 pointer-events-none px-4 text-center">
+      <div class="relative rounded-lg overflow-hidden bg-black">
+        <div id="reader" class="min-h-[220px]"></div>
+        <div v-if="cameraOn" class="scan-overlay">
+          <div class="scan-frame">
+            <span class="corner tl"></span>
+            <span class="corner tr"></span>
+            <span class="corner bl"></span>
+            <span class="corner br"></span>
+            <div class="scan-laser"></div>
+          </div>
+          <p class="scan-hint">请将图书背面 ISBN 条码对准框内</p>
+        </div>
+        <div v-else class="absolute inset-0 flex items-center justify-center text-sm text-slate-300 pointer-events-none px-4 text-center">
           点击“开启摄像头”后，将条码对准取景框
         </div>
       </div>
       <p class="mt-2 text-xs text-slate-500 bg-slate-50 rounded-lg p-2 leading-relaxed">
-        首次使用请允许摄像头权限（需在 https 或 localhost 下打开）。若无法使用摄像头，可改用下方“扫码枪 / 手动输入”或“上传图片识别”。
+        优先使用系统原生条码引擎（仅识别 EAN-13 图书条码），暗光或塑封反光时可点“手电筒”。首次使用请允许摄像头权限（需在 https 或 localhost 下打开）。若无法使用摄像头，可改用下方“扫码枪 / 手动输入”或“上传图片识别”。
       </p>
     </div>
 

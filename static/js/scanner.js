@@ -1,4 +1,42 @@
-/* 摄像头扫码引擎（基于 html5-qrcode）+ “滴”声提示 */
+/* 摄像头扫码引擎
+ * 优先使用浏览器原生 BarcodeDetector（硬件加速，仅 ean_13，速度快、抗模糊）；
+ * 设备不支持时自动降级到 html5-qrcode。
+ * 同时提供：ISBN 严格校验、后置摄像头高清 + 连续对焦、手电筒（torch）控制、提示音。
+ */
+
+// ---------- ISBN 严格校验 ----------
+(function () {
+  const digits = (s) => String(s == null ? '' : s).toUpperCase().replace(/[^0-9X]/g, '');
+
+  // ISBN-13：13 位纯数字、以 978/979 开头、校验位正确
+  function isValidIsbn13(s) {
+    const t = digits(s);
+    if (!/^97[89]\d{10}$/.test(t)) return false;
+    let sum = 0;
+    for (let i = 0; i < 12; i++) sum += (i % 2 ? 3 : 1) * (+t[i]);
+    const check = (10 - (sum % 10)) % 10;
+    return check === +t[12];
+  }
+
+  // ISBN-10：10 位（末位可为 X），校验位正确
+  function isValidIsbn10(s) {
+    const t = digits(s);
+    if (!/^\d{9}[\dX]$/.test(t)) return false;
+    let sum = 0;
+    for (let i = 0; i < 10; i++) sum += (i + 1) * (t[i] === 'X' ? 10 : +t[i]);
+    return sum % 11 === 0;
+  }
+
+  // 归一化：合法返回 { isbn13, isbn10 }，否则 null
+  function normalize(raw) {
+    const t = digits(raw);
+    if (t.length === 13 && isValidIsbn13(t)) return { isbn13: t, isbn10: '' };
+    if (t.length === 10 && isValidIsbn10(t)) return { isbn13: '', isbn10: t };
+    return null;
+  }
+
+  window.IsbnUtil = { normalize, isValidIsbn13, isValidIsbn10, digits };
+})();
 
 /* 播放提示音：手机需先有一次用户点击（如“开启摄像头”）才能出声 */
 window.beep = function (freq, dur) {
@@ -27,51 +65,193 @@ window.ScanEngine = class ScanEngine {
   constructor(elementId, onDecoded) {
     this.elementId = elementId;
     this.onDecoded = onDecoded;
-    this.instance = null;
-    this.fileInstance = null;
+    this.instance = null;      // html5-qrcode 实例（降级用）
+    this.fileInstance = null;  // 图片识别用
     this.running = false;
     this.paused = false;
+    this.mode = null;          // 'native' | 'html5'
+    this.video = null;
+    this.stream = null;
+    this.detector = null;
+    this.timer = null;
+    this.torchOn = false;
+    this._lastText = '';
+    this._lastAt = 0;
   }
 
-  _config() {
-    return {
-      fps: 10,
-      qrbox: { width: 260, height: 150 },
-      // 只识别图书常见的商品条码格式
-      formatsToSupport: [
-        Html5QrcodeSupportedFormats.EAN_13,
-        Html5QrcodeSupportedFormats.EAN_8,
-        Html5QrcodeSupportedFormats.UPC_A,
-        Html5QrcodeSupportedFormats.CODE_128,
-      ],
-    };
+  /* ---------- 通用：取当前视频轨 ---------- */
+  _track() {
+    try {
+      let video = this.video;
+      if (!video) video = document.querySelector('#' + this.elementId + ' video');
+      const stream = video && video.srcObject;
+      return stream ? stream.getVideoTracks()[0] : null;
+    } catch (e) {
+      return null;
+    }
   }
 
+  get torchSupported() {
+    const track = this._track();
+    if (!track || !track.getCapabilities) return false;
+    try {
+      return !!track.getCapabilities().torch;
+    } catch (e) {
+      return false;
+    }
+  }
+
+  async setTorch(on) {
+    const track = this._track();
+    if (!track || !track.getCapabilities || !track.getCapabilities().torch) {
+      throw new Error('设备不支持手电筒');
+    }
+    await track.applyConstraints({ advanced: [{ torch: !!on }] });
+    this.torchOn = !!on;
+    return this.torchOn;
+  }
+
+  /* ---------- 启动 ---------- */
   async start() {
     if (this.running) return;
-    if (!this.instance) {
-      this.instance = new Html5Qrcode(this.elementId, { verbose: false });
+    if (typeof window.BarcodeDetector === 'function') {
+      try {
+        await this._startNative();
+        return;
+      } catch (e) {
+        await this._cleanupNative(); // 原生不可用 → 降级
+      }
     }
+    await this._startHtml5();
+  }
+
+  /* 原生 BarcodeDetector：自管摄像头，可精确控制分辨率/对焦/手电筒 */
+  async _startNative() {
+    if (BarcodeDetector.getSupportedFormats) {
+      const fmts = await BarcodeDetector.getSupportedFormats();
+      if (fmts.indexOf('ean_13') < 0) throw new Error('不支持 ean_13');
+    }
+    this.stream = await navigator.mediaDevices.getUserMedia({
+      audio: false,
+      video: {
+        facingMode: { ideal: 'environment' },
+        width: { ideal: 1920 },
+        height: { ideal: 1080 },
+      },
+    });
+
+    // 尽量开启连续自动对焦
+    await this._tweakFocus(this.stream.getVideoTracks()[0]);
+
+    const container = document.getElementById(this.elementId);
+    container.innerHTML = '';
+    const video = document.createElement('video');
+    video.setAttribute('playsinline', 'true');
+    video.setAttribute('muted', 'true');
+    video.muted = true;
+    video.autoplay = true;
+    container.appendChild(video);
+
+    this.video = video;
+    this.detector = new BarcodeDetector({ formats: ['ean_13'] });
+    await video.play().catch(() => {});
+
+    this.mode = 'native';
+    this.running = true;
+    this.paused = false;
+    this._loop();
+  }
+
+  _loop() {
+    const tick = async () => {
+      if (!this.running || this.mode !== 'native') return;
+      if (!this.paused && this.video && this.video.readyState >= 2) {
+        try {
+          const codes = await this.detector.detect(this.video);
+          if (codes && codes.length && codes[0].rawValue) this._emit(codes[0].rawValue);
+        } catch (e) {}
+      }
+      this.timer = setTimeout(tick, this.paused ? 250 : 110);
+    };
+    this.timer = setTimeout(tick, 110);
+  }
+
+  /* 降级 html5-qrcode */
+  async _startHtml5() {
+    if (!this.instance) this.instance = new Html5Qrcode(this.elementId, { verbose: false });
     await this.instance.start(
       { facingMode: 'environment' },
-      this._config(),
+      {
+        fps: 15,
+        aspectRatio: 1.7777,
+        qrbox: (w, h) => {
+          const width = Math.floor(w * 0.86);
+          const height = Math.max(80, Math.floor(Math.min(h * 0.42, width * 0.45)));
+          return { width, height };
+        },
+        formatsToSupport: [Html5QrcodeSupportedFormats.EAN_13],
+        experimentalFeatures: { useBarCodeDetectorIfSupported: true },
+      },
       (text) => {
-        if (this.paused) return;
-        this.onDecoded(text);
+        if (!this.paused) this._emit(text);
       },
       () => {}
     );
+    await this._tweakFocus(this._track());
+    this.mode = 'html5';
     this.running = true;
     this.paused = false;
   }
 
-  async stop() {
-    if (!this.instance) return;
+  async _tweakFocus(track) {
+    if (!track || !track.getCapabilities) return;
     try {
-      if (this.running) await this.instance.stop();
-      this.instance.clear();
+      const caps = track.getCapabilities();
+      const modes = caps.focusMode || [];
+      if (modes.indexOf('continuous') >= 0) {
+        await track.applyConstraints({ advanced: [{ focusMode: 'continuous' }] });
+      }
     } catch (e) {}
+  }
+
+  /* 去抖动：同一码 1.2 秒内只上报一次 */
+  _emit(text) {
+    if (!text) return;
+    if (text === this._lastText && Date.now() - this._lastAt < 1200) return;
+    this._lastText = text;
+    this._lastAt = Date.now();
+    this.onDecoded(text);
+  }
+
+  /* ---------- 停止 / 暂停 ---------- */
+  async stop() {
+    if (this.mode === 'native') {
+      await this._cleanupNative();
+    } else if (this.instance) {
+      try {
+        if (this.running) await this.instance.stop();
+        this.instance.clear();
+      } catch (e) {}
+    }
     this.running = false;
+    this.paused = false;
+    this.torchOn = false;
+  }
+
+  async _cleanupNative() {
+    if (this.timer) {
+      clearTimeout(this.timer);
+      this.timer = null;
+    }
+    if (this.stream) {
+      this.stream.getTracks().forEach((t) => t.stop());
+      this.stream = null;
+    }
+    if (this.video && this.video.parentNode) this.video.parentNode.removeChild(this.video);
+    this.video = null;
+    this.detector = null;
+    this.mode = null;
+    this.torchOn = false;
   }
 
   pause() {

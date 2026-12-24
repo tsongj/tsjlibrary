@@ -9,6 +9,8 @@ createApp({
       continuous: true,      // 连扫模式
       sound: true,           // 声音提示
       cameraOn: false,
+      torchOn: false,
+      torchSupported: false,
       busy: false,
       statusText: '待机中，等待扫码',
       sessionCount: 0,
@@ -41,6 +43,8 @@ createApp({
     });
 
     this.refreshTotal();
+    // 首次进入即聚焦手动输入框，外接蓝牙扫码枪可开箱即扫
+    this.focusGun();
   },
 
   methods: {
@@ -75,7 +79,9 @@ createApp({
       try {
         await this.engine.start();
         this.cameraOn = true;
-        this.setStatus('扫描中… 请将条码对准取景框');
+        this.torchOn = false;
+        this.torchSupported = !!this.engine.torchSupported;
+        this.setStatus('扫描中… 请将图书背面 ISBN 条码对准框内');
       } catch (err) {
         this.showToast('摄像头启动失败：请在 https 或 localhost 下使用，并允许摄像头权限', 'err', 5000);
       }
@@ -84,13 +90,29 @@ createApp({
     async stopCamera() {
       await this.engine.stop();
       this.cameraOn = false;
+      this.torchOn = false;
+      this.torchSupported = false;
       this.setStatus('摄像头已关闭');
     },
 
+    async toggleTorch() {
+      try {
+        this.torchOn = await this.engine.setTorch(!this.torchOn);
+      } catch (err) {
+        this.torchSupported = false;
+        this.torchOn = false;
+        this.showToast('该设备不支持手电筒', 'err');
+      }
+    },
+
     onDecode(text) {
-      const isbn = (text || '').replace(/[^0-9Xx]/g, '');
-      if (isbn.length !== 13 && isbn.length !== 10) return;
-      this.processIsbn(isbn, 'camera');
+      // 摄像头只接受合法的图书 ISBN-13（978/979 开头且校验位正确），杜绝扫错码
+      const norm = window.IsbnUtil.normalize(text);
+      if (!norm || !norm.isbn13) {
+        this.setStatus('已忽略：不是有效的图书 ISBN 条码');
+        return;
+      }
+      this.processIsbn(norm.isbn13, 'camera');
     },
 
     gunSubmit() {
@@ -102,11 +124,12 @@ createApp({
 
     async processIsbn(raw, device) {
       if (this.busy) return;
-      const isbn = (raw || '').replace(/[^0-9Xx]/g, '').toUpperCase();
-      if (isbn.length !== 10 && isbn.length !== 13) {
-        this.showToast('无效的 ISBN（需 10 或 13 位）', 'err');
+      const norm = window.IsbnUtil.normalize(raw);
+      if (!norm) {
+        this.showToast('不是有效的图书 ISBN（需 978/979 开头且校验位正确）', 'err');
         return;
       }
+      const isbn = norm.isbn13 || norm.isbn10;
 
       this.busy = true;
       if (this.engine) this.engine.pause();
@@ -248,11 +271,11 @@ createApp({
         this.setStatus('2 秒后自动继续扫描…');
         setTimeout(() => {
           if (this.engine) this.engine.resume();
-          if (this.cameraOn) this.setStatus('扫描中… 请将条码对准取景框');
+          if (this.cameraOn) this.setStatus('扫描中… 请将图书背面 ISBN 条码对准框内');
         }, 2000);
       } else if (this.cameraOn) {
         if (this.engine) this.engine.resume();
-        this.setStatus('扫描中… 请将条码对准取景框');
+        this.setStatus('扫描中… 请将图书背面 ISBN 条码对准框内');
       } else {
         this.setStatus('待机中，等待扫码');
       }
