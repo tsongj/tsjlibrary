@@ -1,6 +1,6 @@
-/* 图书信息查询：纯前端直连免费公开接口
- * 1) Google Books API  2) Open Library API
- * 两个源并行查询后择优：优先标题含中文的结果，避免国内书显示成英文；
+/* 图书信息查询：优先走自建中转（Cloudflare Worker，可拿豆瓣中文数据），
+ * 中转不可用时直连 Google Books API + Open Library；
+ * 多源择优：优先标题含中文的结果，避免国内书显示成英文；
  * 查询失败或查不到时由页面弹出「手动录入」框兜底。
  */
 (function () {
@@ -108,7 +108,7 @@
   // 自建中转地址（Cloudflare Worker，部署后填此处）；留空则只用上面的直连源
   const PROXY_BASE = '';
 
-  const SOURCE_LABEL = { douban: '豆瓣', google: 'Google Books', openlibrary: 'Open Library' };
+  const SOURCE_LABEL = { douban: '豆瓣', google: 'Google Books', gdata: 'Google Books', openlibrary: 'Open Library' };
 
   // 走自建中转：可拿到豆瓣中文数据（豆瓣不允许浏览器跨域直读）
   async function viaProxy(isbn) {

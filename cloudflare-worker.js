@@ -13,7 +13,11 @@
  * 调用：GET https://<你的worker地址>/?isbn=9787020024759
  * 返回：{ ok, source, book: { isbn13,isbn10,title,author,publisher,publish_year,pages,price,cover_url,rating } }
  *
- * 查询顺序：豆瓣 → Google Books → Open Library
+ * 查询顺序：豆瓣 → （Google Books v1 / Google Books GData / Open Library 并行择优）
+ *
+ * 关于其它中文书库：京东/当当/新华文轩/孔夫子/中图网/国家图书馆等
+ * 均对服务器抓取有强反爬（405/418/502/验证码），无法接入，故未包含。
+ * 豆瓣已覆盖绝大多数正式出版的中文图书，是中文识别的核心来源。
  */
 
 const CORS = {
@@ -143,6 +147,56 @@ async function fromGoogle(isbn) {
   };
 }
 
+// —— 数据源 2b：Google Books 旧版 GData 接口 ——
+// 上面的 v1 接口常被 429 限流；这个旧接口独立限流、更稳，且能返回中文书名/作者
+async function fromGoogleGData(isbn) {
+  const url =
+    'https://books.google.com/books/feeds/volumes?q=isbn:' + encodeURIComponent(isbn) + '&max-results=5';
+  const res = await fetch(url, {
+    headers: { 'User-Agent': BROWSER_UA, Accept: 'application/atom+xml,application/xml' },
+    cf: { cacheTtl: 86400, cacheEverything: true },
+  });
+  if (!res.ok) throw new Error('HTTP ' + res.status);
+  const xml = await res.text();
+  const entry = (xml.match(/<entry>([\s\S]*?)<\/entry>/i) || [])[1] || '';
+  if (!entry) return null;
+  const one = (name) => dec((entry.match(new RegExp('<' + name + '[^>]*>([\\s\\S]*?)</' + name + '>', 'i')) || [])[1] || '');
+  const ids = (entry.match(/<dc:identifier[^>]*>([\s\S]*?)<\/dc:identifier>/gi) || []).map((s) =>
+    dec(s.replace(/<[^>]+>/g, ''))
+  );
+  const isbn13 = (ids.find((x) => /^ISBN:97/.test(x)) || '').replace(/^ISBN:/, '');
+  const isbn10 = (ids.find((x) => /^ISBN:(?!97)/.test(x)) || '').replace(/^ISBN:/, '');
+  const title = one('title');
+  if (!title) return null;
+  return {
+    isbn13: isbn13 || (isbn.length === 13 ? isbn : ''),
+    isbn10: isbn10 || (isbn.length === 10 ? isbn : ''),
+    title,
+    subtitle: '',
+    author: one('dc:creator'),
+    publisher: '',
+    publish_year: year4(one('dc:date')),
+    pages: null,
+    price: null,
+    cover_url: '',
+    category: '',
+    rating: '',
+    source: 'gdata',
+  };
+}
+
+// 结果打分：中文标题优先，其次信息完整度
+function score(b) {
+  let s = 0;
+  if (hasCjk(b.title)) s += 100;
+  if (b.cover_url) s += 20;
+  if (b.author) s += 8;
+  if (b.publisher) s += 4;
+  if (b.pages) s += 3;
+  if (b.publish_year) s += 2;
+  return s;
+}
+
 // —— 数据源 3：Open Library ——
 async function fromOpenLibrary(isbn) {
   const url =
@@ -183,20 +237,38 @@ export default {
     }
 
     const errors = [];
-    const sources = [
-      ['douban', fromDouban],
+    const msg = (e) => (e && e.message) || '不可达';
+
+    // 1) 豆瓣优先：中文书名/作者/出版社最准
+    try {
+      const b = await fromDouban(isbn);
+      if (b && b.title) return json({ ok: true, source: 'douban', book: b });
+      errors.push('豆瓣：未收录');
+    } catch (e) {
+      errors.push('豆瓣：' + msg(e));
+    }
+
+    // 2) 其余源并行查询，按「中文优先 + 完整度」择优
+    const fallbacks = [
       ['google', fromGoogle],
+      ['gdata', fromGoogleGData],
       ['openlibrary', fromOpenLibrary],
     ];
-    for (const [key, run] of sources) {
-      try {
-        const book = await run(isbn);
-        if (book && book.title) return json({ ok: true, source: key, book });
-        errors.push(key + '：未收录');
-      } catch (e) {
-        errors.push(key + '：' + ((e && e.message) || '不可达'));
-      }
-    }
+    const results = await Promise.all(
+      fallbacks.map(async ([key, run]) => {
+        try {
+          const b = await run(isbn);
+          return b && b.title ? b : null;
+        } catch (e) {
+          errors.push(key + '：' + msg(e));
+          return null;
+        }
+      })
+    );
+    const best = results.filter(Boolean).sort((a, b) => score(b) - score(a))[0];
+    if (best) return json({ ok: true, source: best.source, book: best });
+
+    errors.push('Google Books / Open Library：未收录');
     return json({ ok: false, book: null, error: errors.join('；') });
   },
 };
