@@ -209,7 +209,7 @@ createApp({
       return { unread: '未读', reading: '在读', read: '已读' }[r] || r;
     },
     sourceText(s) {
-      return { google: 'Google Books', openlibrary: 'Open Library', manual: '手动录入' }[s] || s || '—';
+      return { douban: '豆瓣', google: 'Google Books', openlibrary: 'Open Library', manual: '手动录入' }[s] || s || '—';
     },
     fmtTime(v) {
       if (!v) return '—';

@@ -105,6 +105,21 @@
     { key: 'openlibrary', label: 'Open Library', run: openLibrary },
   ];
 
+  // 自建中转地址（Cloudflare Worker，部署后填此处）；留空则只用上面的直连源
+  const PROXY_BASE = '';
+
+  const SOURCE_LABEL = { douban: '豆瓣', google: 'Google Books', openlibrary: 'Open Library' };
+
+  // 走自建中转：可拿到豆瓣中文数据（豆瓣不允许浏览器跨域直读）
+  async function viaProxy(isbn) {
+    if (!PROXY_BASE) return null;
+    const data = await getJson(PROXY_BASE.replace(/\/+$/, '') + '/?isbn=' + encodeURIComponent(isbn));
+    if (data && data.ok && data.book && data.book.title) {
+      return { book: data.book, source: data.source || 'proxy' };
+    }
+    return null;
+  }
+
   // 结果打分：中文标题优先，其次信息完整度
   function score(b) {
     let s = 0;
@@ -125,6 +140,16 @@
     }
 
     const errors = [];
+
+    // 0) 优先走自建中转（豆瓣中文数据最准）
+    try {
+      const p = await viaProxy(key);
+      if (p) return { book: p.book, source: p.source, errors };
+    } catch (e) {
+      errors.push('中转：' + (e && e.name === 'AbortError' ? '请求超时' : (e && e.message) || '不可达'));
+    }
+
+    // 1) 直连源兜底：两个源并行查询
     const settled = await Promise.all(PROVIDERS.map((p) => p.run(key).catch((e) => {
       errors.push(p.label + '：' + (e && e.name === 'AbortError' ? '请求超时' : (e && e.message) || '不可达'));
       return null;
@@ -145,5 +170,5 @@
     return { book: best.book, source: best.source, errors };
   }
 
-  window.BookLookup = { lookup, PROVIDERS };
+  window.BookLookup = { lookup, PROVIDERS, SOURCE_LABEL };
 })();
