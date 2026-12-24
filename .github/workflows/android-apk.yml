@@ -62,13 +62,26 @@ jobs:
             -storepass android -keypass android \
             -dname "CN=TSJ Library, OU=Personal, O=Personal, L=Beijing, ST=Beijing, C=CN"
 
+      # GitHub Actions 的容器任务会把 HOME 设为 /github/home，而官方镜像把
+      # Android SDK / JDK 的配置写在 /root/.bubblewrap/config.json。
+      # bubblewrap 按 homedir() 找配置，找不到就会交互式追问 JDK/SDK 路径，
+      # 在无终端的 CI 中直接报错退出。这里统一把 HOME 指向 /root。
+      - name: Show bubblewrap config
+        run: |
+          echo "HOME=$HOME"
+          ls -la /root/.bubblewrap/ || true
+          cat /root/.bubblewrap/config.json || true
+
       # 先从 twa-manifest.json 生成 Android 工程（并写 manifest-checksum.txt，
       # 这样 build 不会再弹“是否更新工程”的交互提示）
       - name: Generate Android project
+        env:
+          HOME: /root
         run: bubblewrap update --skipVersionUpgrade
 
       - name: Build signed APK / AAB
         env:
+          HOME: /root
           BUBBLEWRAP_KEYSTORE_PASSWORD: android
           BUBBLEWRAP_KEY_PASSWORD: android
         run: bubblewrap build --skipPwaValidation
