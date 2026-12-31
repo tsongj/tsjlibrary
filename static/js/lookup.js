@@ -40,13 +40,11 @@
         ? window.Capacitor.isNativePlatform()
         : window.Capacitor.isNative));
 
-  // 兼容 Capacitor 各版本的原生 HTTP 插件获取方式
   function getNativeHttpPlugin() {
     if (!window.Capacitor || !window.Capacitor.Plugins) return null;
     return window.Capacitor.Plugins.CapacitorHttp || window.Capacitor.Plugins.Http || null;
   }
 
-  /* --------------------- 字节读取 & 字符集解码 --------------------- */
   function base64ToBytes(b64) {
     const bin = atob(String(b64).replace(/\s+/g, ''));
     const out = new Uint8Array(bin.length);
@@ -109,7 +107,7 @@
         return { status: (res && res.status) || 0, contentType, body };
       } catch (e) {
         const m = clean(e && (e.message || e.errorMessage || String(e)));
-        throw new Error(/timeout|timed out|SocketTimeout/i.test(m) ? '超时' : ('原生请求错:' + m));
+        throw new Error(/timeout|timed out|SocketTimeout/i.test(m) ? '超时' : ('原生错:' + m));
       }
     }
 
@@ -133,11 +131,13 @@
     if (r.status < 200 || r.status >= 400) throw new Error('HTTP ' + r.status);
     try { return JSON.parse(r.body); } catch (e) { throw new Error('非JSON响应'); }
   }
-  /* --------------- 源 1：豆瓣移动端搜索接口 (直出JSON，极稳) --------------- */
+  /* --------------- 源 1：豆瓣移动端搜索接口 (直出JSON) --------------- */
   async function doubanMobile(isbn) {
-    const url = 'https://douban.com' + encodeURIComponent(isbn) + '&type=book';
+    const host = 'https://' + 'https://douban.com';
+    const q = encodeURIComponent(isbn);
+    const url = host + '/rexxar/api/v2/search?q=' + q + '&type=book';
     const data = await getJson(url, {
-      Referer: 'https://douban.com' + encodeURIComponent(isbn) + '&type=book',
+      Referer: host + '/search/?query=' + q + '&type=book',
       Accept: 'application/json, text/plain, */*',
     });
     const items = (data && data.subjects && data.subjects.items) || (data && data.items) || [];
@@ -177,11 +177,13 @@
     };
   }
 
-  /* --------------- 源 2：当当移动版搜索接口 (覆盖教辅极强) --------------- */
+  /* --------------- 源 2：当当移动版搜索接口 (覆盖教辅) --------------- */
   async function dangdangMobile(isbn) {
-    const url = 'https://dangdang.com' + encodeURIComponent(isbn) + '&act=input';
+    const host = 'https://' + 'https://dangdang.com';
+    const q = encodeURIComponent(isbn);
+    const url = host + '/search_ajax.php?keyword=' + q + '&act=input';
     const data = await getJson(url, {
-      Referer: 'https://dangdang.com' + encodeURIComponent(isbn),
+      Referer: host + '/search.php?keyword=' + q,
       Accept: 'application/json, text/javascript, */*; q=0.01',
     });
     const list = (data && data.products) || [];
@@ -214,10 +216,12 @@
     };
   }
 
-  /* --------------- 源 3：孔夫子旧书网检索 (专治老版教辅/奥数书) --------------- */
+  /* --------------- 源 3：孔夫子旧书网检索 (老版教辅/奥数书) --------------- */
   async function kongfz(isbn) {
-    const url = 'https://kongfz.com' + encodeURIComponent(isbn) + '&status=0';
-    const r = await nativeGet(url, { Referer: 'https://kongfz.com' }, false);
+    const host = 'https://' + 'https://kongfz.com';
+    const q = encodeURIComponent(isbn);
+    const url = host + '/product_result/?key=' + q + '&status=0';
+    const r = await nativeGet(url, { Referer: host + '/' }, false);
     if (r.status < 200 || r.status >= 400) throw new Error('HTTP ' + r.status);
     const html = r.body || '';
 
@@ -248,7 +252,8 @@
 
   /* --------------- 源 4 & 5：Google Books & Open Library --------------- */
   async function googleBooks(isbn) {
-    const url = 'https://googleapis.com:' + encodeURIComponent(isbn);
+    const host = 'https://' + 'https://googleapis.com';
+    const url = host + '/books/v1/volumes?q=isbn:' + encodeURIComponent(isbn);
     const data = await getJson(url);
     const items = data.items || [];
     if (!items.length) throw new Error('未收录');
@@ -272,7 +277,8 @@
   }
 
   async function openLibrary(isbn) {
-    const url = 'https://openlibrary.org:' + encodeURIComponent(isbn) + '&format=json&jscmd=data';
+    const host = 'https://' + 'openlibrary.org';
+    const url = host + '/api/books?bibkeys=ISBN:' + encodeURIComponent(isbn) + '&format=json&jscmd=data';
     const data = await getJson(url);
     const b = data && data['ISBN:' + isbn];
     if (!b || !b.title) throw new Error('未收录');
