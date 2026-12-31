@@ -2,7 +2,7 @@
  * - App 自身文件与常用 CDN：缓存优先（离线可用）
  * - 图书查询接口（好书源）：始终直连，不缓存
  */
-const CACHE = 'tsjlibrary-v10';
+const CACHE = 'tsjlibrary-v11';
 
 const CORE = [
   './',

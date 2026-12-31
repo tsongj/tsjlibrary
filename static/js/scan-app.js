@@ -114,9 +114,9 @@ createApp({
       this.diag = '';
       this.engine.pause();
 
-      // 全局兜底总超时：即便查询链路内部异常卡死，最长 8 秒也一定解除加载态
+      // 全局兜底总超时：即便查询链路内部异常卡死，最长 2.5 秒也一定解除加载态
       let watchdogFired = false;
-      const WATCHDOG_MS = 8000;
+      const WATCHDOG_MS = 2500;
       let watchdogTimer = null;
       const watchdog = new Promise((resolve) => {
         watchdogTimer = setTimeout(() => {
@@ -166,7 +166,7 @@ createApp({
           } else {
             // 未查到公开信息：不自动保存，交给人工补全
             if (this.scanOpen) await this.closeScan();
-            this.err('未查到该书信息，请手动补全后保存');
+            this.err('未查到该书信息，已保留书号，可直接保存或手动补全');
           }
         } else {
           if (this.scanOpen) await this.closeScan();
@@ -180,7 +180,7 @@ createApp({
         clearTimeout(watchdogTimer);
         this.loading = false;
         this.busy = false;
-        if (watchdogFired && !this.diag) this.diag = '未找到书籍（总超时：已等待超过 8 秒，已强制结束查询）';
+        if (watchdogFired && !this.diag) this.diag = '未找到书籍（总超时：已等待超过 ' + (WATCHDOG_MS / 1000) + ' 秒，已强制结束查询）';
         if (!this.diag && /^联网查询中/.test(this.statusText)) {
           this.statusText = '将图书背面 ISBN 条码对准取景框';
         }
@@ -268,14 +268,10 @@ createApp({
       return BookDB.add(this.buildPayload());
     },
 
+    // 仅“书号”必填，其余字段一律选填——查不到公开信息时也能只保留书号保存
     missingFields() {
-      const f = this.form;
       const miss = [];
-      if (!String(f.isbn || '').trim()) miss.push('书号');
-      if (!String(f.title || '').trim()) miss.push('书名');
-      if (!String(f.author || '').trim()) miss.push('作者');
-      if (!String(f.publisher || '').trim()) miss.push('出版社');
-      if (!String(f.publish_year || '').trim()) miss.push('出版日期');
+      if (!String(this.form.isbn || '').trim()) miss.push('书号');
       return miss;
     },
 

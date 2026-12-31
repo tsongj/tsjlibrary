@@ -1,7 +1,7 @@
 /* 图书信息查询（手机原生 / 网页双端 - 完整修复版） */
 (function () {
-  const REQ_TIMEOUT = 4500;
-  const TOTAL_TIMEOUT = 8000;
+  const REQ_TIMEOUT = 1800;
+  const TOTAL_TIMEOUT = 2000;
 
   const UA =
     'Mozilla/5.0 (Linux; Android 13; Pixel 7) AppleWebKit/537.36 (KHTML, like Gecko) ' +
