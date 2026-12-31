@@ -456,16 +456,23 @@ body {
 }
 
 /* ---------- Capacitor 原生（ML Kit）扫码：原生相机渲染在 WebView 之下 ---------- */
-/* 让 WebView 透明，底层原生相机画面得以透出，仅保留取景框与激光线等覆盖层 */
-body.barcode-scanner-active,
+/* 关键：startScan() 时相机在 WebView 背后，任何可见/不透明元素都会遮住画面。
+   官方做法是整个 body 隐藏，仅让扫码弹层重新可见；同时扫码弹层与取景容器必须透明。 */
+body.barcode-scanner-active {
+  visibility: hidden;
+}
 body.barcode-scanner-active .scanner {
+  visibility: visible;
   background: transparent !important;
 }
-/* 原生扫码时 #reader 仅作为取景框覆盖层容器，不渲染视频画面 */
-.scanner-stage #reader.scanner-native,
-#reader.scanner-native {
+body.barcode-scanner-active .scanner-stage,
+body.barcode-scanner-active .scanner-bar,
+body.barcode-scanner-active .scanner-tip,
+body.barcode-scanner-active #reader,
+body.barcode-scanner-active #reader.scanner-native {
   background: transparent !important;
 }
-.scanner-stage #reader.scanner-native video {
+/* 原生模式下 #reader 只作为取景覆盖层容器，不渲染网页视频画面 */
+body.barcode-scanner-active .scanner-stage #reader video {
   display: none !important;
 }

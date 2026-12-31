@@ -205,7 +205,7 @@ window.ScanEngine = class ScanEngine {
     const el = document.getElementById(this.elementId);
     if (el) el.classList.add('scanner-native');
 
-    await S.startScan({ formats: ['EAN_13', 'EAN_8'] });
+    await S.startScan({ formats: ['EAN_13', 'EAN_8'], lensFacing: 'BACK' });
 
     this.mode = 'mlkit';
     this.running = true;

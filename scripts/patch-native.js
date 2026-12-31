@@ -7,6 +7,8 @@
  *   - 网络权限 android.permission.INTERNET
  *   - <application> 上 android:usesCleartextTraffic="true"（允许国图 OPAC 等 http:// 接口）
  *   - ML Kit 条码识别模型元数据 com.google.mlkit.vision.DEPENDENCIES=barcode_ui
+ * Android（MainActivity.java）：
+ *   - WebView 透明背景（否则 startScan() 的原生相机被 WebView 遮挡 → 黑屏）
  * iOS（ios/App/App/Info.plist，预留支持）：
  *   - NSCameraUsageDescription 相机用途说明
  */
@@ -14,6 +16,21 @@ const fs = require('fs');
 const path = require('path');
 
 const ROOT = path.resolve(__dirname, '..');
+
+// 在目录下递归查找指定文件名
+function findFile(dir, name) {
+  if (!fs.existsSync(dir)) return null;
+  for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+    const p = path.join(dir, entry.name);
+    if (entry.isDirectory()) {
+      const r = findFile(p, name);
+      if (r) return r;
+    } else if (entry.name === name) {
+      return p;
+    }
+  }
+  return null;
+}
 
 /* --------------------------- Android --------------------------- */
 function patchAndroid() {
@@ -55,6 +72,53 @@ function patchAndroid() {
   return true;
 }
 
+/* 让 WebView 背景透明：ML Kit startScan() 的原生相机渲染在 WebView 之下，
+   若 WebView 背景不透明则相机被遮挡 → 扫码界面黑屏。 */
+function patchAndroidMainActivity() {
+  const javaRoot = path.join(ROOT, 'android', 'app', 'src', 'main', 'java');
+  const file = findFile(javaRoot, 'MainActivity.java');
+  if (!file) {
+    console.log('[patch-native] 未找到 MainActivity.java（可能尚未 cap add android），跳过 WebView 透明背景处理');
+    return;
+  }
+
+  let src = fs.readFileSync(file, 'utf8');
+  if (src.indexOf('setBackgroundColor(Color.TRANSPARENT)') >= 0) {
+    console.log('[patch-native] MainActivity 已设置 WebView 透明背景，无需修改');
+    return;
+  }
+
+  // 补 import
+  if (src.indexOf('import android.graphics.Color;') < 0) {
+    src = src.replace(/(\nimport [^\n]*;)/, '$1\nimport android.graphics.Color;');
+  }
+  if (src.indexOf('import android.os.Bundle;') < 0) {
+    src = src.replace(/(\nimport [^\n]*;)/, '$1\nimport android.os.Bundle;');
+  }
+
+  const inject = '        getBridge().getWebView().setBackgroundColor(Color.TRANSPARENT);';
+
+  if (/void\s+onCreate\s*\(/.test(src)) {
+    // 已有 onCreate：在 super.onCreate(...) 之后注入
+    src = src.replace(/(super\.onCreate\([^;]*\);)/, '$1\n' + inject);
+  } else {
+    // 默认空类体：补一个 onCreate
+    src = src.replace(
+      /public\s+class\s+MainActivity\s+extends\s+BridgeActivity\s*\{\s*\}/,
+      'public class MainActivity extends BridgeActivity {\n' +
+      '    @Override\n' +
+      '    public void onCreate(Bundle savedInstanceState) {\n' +
+      '        super.onCreate(savedInstanceState);\n' +
+      inject + '\n' +
+      '    }\n' +
+      '}'
+    );
+  }
+
+  fs.writeFileSync(file, src);
+  console.log('[patch-native] 已为 MainActivity 设置 WebView 透明背景（原生扫码相机可见）');
+}
+
 /* ---------------------- iOS（预留，可选） ---------------------- */
 function patchIos() {
   const file = path.join(ROOT, 'ios', 'App', 'App', 'Info.plist');
@@ -78,5 +142,6 @@ function patchIos() {
 }
 
 const ok = patchAndroid();
+if (ok) patchAndroidMainActivity();
 patchIos();
 process.exit(ok ? 0 : 1);
