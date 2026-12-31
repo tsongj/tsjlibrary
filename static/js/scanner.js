@@ -1,7 +1,9 @@
-/* 摄像头扫码引擎
- * 优先使用浏览器原生 BarcodeDetector（硬件加速，仅 ean_13，速度快、抗模糊）；
- * 设备不支持时自动降级到 html5-qrcode。
- * 同时提供：ISBN 严格校验、后置摄像头高清 + 连续对焦、手电筒（torch）控制、提示音。
+/* 摄像头扫码引擎（网页 + Capacitor 原生双端）
+ * 1) 原生环境（Capacitor）：优先使用 @capacitor-mlkit/barcode-scanning 原生扫描，
+ *    锁定 EAN_13 / EAN_8，支持手电筒与连续扫码；
+ * 2) 网页环境：优先浏览器原生 BarcodeDetector（硬件加速，仅 ean_13），
+ *    设备不支持时自动降级到 html5-qrcode。
+ * 另提供：ISBN 严格校验、后置摄像头高清 + 连续对焦、手电筒（torch）控制、提示音。
  */
 
 // ---------- ISBN 严格校验 ----------
@@ -69,7 +71,7 @@ window.ScanEngine = class ScanEngine {
     this.fileInstance = null;  // 图片识别用
     this.running = false;
     this.paused = false;
-    this.mode = null;          // 'native' | 'html5'
+    this.mode = null;          // 'mlkit' | 'native' | 'html5'
     this.video = null;
     this.stream = null;
     this.detector = null;
@@ -77,6 +79,26 @@ window.ScanEngine = class ScanEngine {
     this.torchOn = false;
     this._lastText = '';
     this._lastAt = 0;
+    this._barcodeListener = null; // ML Kit 扫码监听句柄
+    this._torchAvailable = false; // ML Kit 手电筒是否可用
+  }
+
+  /* ---------- 原生环境判定 ---------- */
+  get isNative() {
+    return !!(
+      window.Capacitor &&
+      typeof window.Capacitor.isNativePlatform === 'function' &&
+      window.Capacitor.isNativePlatform()
+    );
+  }
+
+  // Capacitor 内置的插件代理：无需打包即可访问原生 BarcodeScanner 插件
+  get mlkit() {
+    try {
+      return (window.Capacitor && window.Capacitor.Plugins && window.Capacitor.Plugins.BarcodeScanner) || null;
+    } catch (e) {
+      return null;
+    }
   }
 
   /* ---------- 通用：取当前视频轨 ---------- */
@@ -92,6 +114,7 @@ window.ScanEngine = class ScanEngine {
   }
 
   get torchSupported() {
+    if (this.mode === 'mlkit') return !!this._torchAvailable;
     const track = this._track();
     if (!track || !track.getCapabilities) return false;
     try {
@@ -102,6 +125,16 @@ window.ScanEngine = class ScanEngine {
   }
 
   async setTorch(on) {
+    // 原生 ML Kit：走插件手电筒接口
+    if (this.mode === 'mlkit') {
+      const S = this.mlkit;
+      if (!S) throw new Error('原生扫码不可用');
+      if (on) await S.enableTorch();
+      else await S.disableTorch();
+      this.torchOn = !!on;
+      return this.torchOn;
+    }
+
     const track = this._track();
     if (!track || !track.getCapabilities || !track.getCapabilities().torch) {
       throw new Error('设备不支持手电筒');
@@ -114,18 +147,99 @@ window.ScanEngine = class ScanEngine {
   /* ---------- 启动 ---------- */
   async start() {
     if (this.running) return;
+
+    // 1) Capacitor 原生：ML Kit（双端高精度）
+    if (this.isNative && this.mlkit) {
+      try {
+        await this._startMlkit();
+        return;
+      } catch (e) {
+        await this._cleanupMlkit(); // 原生不可用 → 继续尝试网页方案
+      }
+    }
+
+    // 2) 网页原生 BarcodeDetector
     if (typeof window.BarcodeDetector === 'function') {
       try {
         await this._startNative();
         return;
       } catch (e) {
-        await this._cleanupNative(); // 原生不可用 → 降级
+        await this._cleanupNative();
       }
     }
+
+    // 3) 网页降级 html5-qrcode
     await this._startHtml5();
   }
 
-  /* 原生 BarcodeDetector：自管摄像头，可精确控制分辨率/对焦/手电筒 */
+  /* ---------- Capacitor + ML Kit 原生扫码（相机渲染在 WebView 之下） ---------- */
+  async _startMlkit() {
+    const S = this.mlkit;
+
+    // 相机权限
+    if (S.checkPermissions && S.requestPermissions) {
+      try {
+        const st = await S.checkPermissions();
+        if (!st || st.camera !== 'granted') {
+          const req = await S.requestPermissions();
+          if (req && req.camera !== 'granted') throw new Error('相机权限被拒绝');
+        }
+      } catch (e) {
+        /* 旧版本可能没有权限接口，交给 startScan 触发系统授权 */
+      }
+    }
+
+    // 监听识别结果（锁定 EAN_13 / EAN_8）
+    this._barcodeListener = await S.addListener('barcodesScanned', (event) => {
+      if (!this.running || this.mode !== 'mlkit' || this.paused) return;
+      const list = (event && event.barcodes) || [];
+      const pick =
+        list.find((b) => b.format === 'EAN_13') ||
+        list.find((b) => b.format === 'EAN_8') ||
+        list[0];
+      if (pick && pick.rawValue) this._emit(pick.rawValue);
+    });
+
+    // 让 WebView 透出底层原生相机
+    document.body.classList.add('barcode-scanner-active');
+    const el = document.getElementById(this.elementId);
+    if (el) el.classList.add('scanner-native');
+
+    await S.startScan({ formats: ['EAN_13', 'EAN_8'] });
+
+    this.mode = 'mlkit';
+    this.running = true;
+    this.paused = false;
+
+    // 手电筒可用性
+    try {
+      const t = await S.isTorchAvailable();
+      this._torchAvailable = !!(t && t.available);
+    } catch (e) {
+      this._torchAvailable = false;
+    }
+  }
+
+  async _cleanupMlkit() {
+    const S = this.mlkit;
+    try {
+      if (S && this.running && S.stopScan) await S.stopScan();
+    } catch (e) {}
+    if (this._barcodeListener) {
+      try {
+        await this._barcodeListener.remove();
+      } catch (e) {}
+      this._barcodeListener = null;
+    }
+    document.body.classList.remove('barcode-scanner-active');
+    const el = document.getElementById(this.elementId);
+    if (el) el.classList.remove('scanner-native');
+    this.torchOn = false;
+    this._torchAvailable = false;
+    this.mode = null;
+  }
+
+  /* 网页原生 BarcodeDetector：自管摄像头，可精确控制分辨率/对焦/手电筒 */
   async _startNative() {
     if (BarcodeDetector.getSupportedFormats) {
       const fmts = await BarcodeDetector.getSupportedFormats();
@@ -225,7 +339,9 @@ window.ScanEngine = class ScanEngine {
 
   /* ---------- 停止 / 暂停 ---------- */
   async stop() {
-    if (this.mode === 'native') {
+    if (this.mode === 'mlkit') {
+      await this._cleanupMlkit();
+    } else if (this.mode === 'native') {
       await this._cleanupNative();
     } else if (this.instance) {
       try {

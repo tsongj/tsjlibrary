@@ -454,3 +454,18 @@ body {
   50% { top: 92%; }
   100% { top: 8%; }
 }
+
+/* ---------- Capacitor 原生（ML Kit）扫码：原生相机渲染在 WebView 之下 ---------- */
+/* 让 WebView 透明，底层原生相机画面得以透出，仅保留取景框与激光线等覆盖层 */
+body.barcode-scanner-active,
+body.barcode-scanner-active .scanner {
+  background: transparent !important;
+}
+/* 原生扫码时 #reader 仅作为取景框覆盖层容器，不渲染视频画面 */
+.scanner-stage #reader.scanner-native,
+#reader.scanner-native {
+  background: transparent !important;
+}
+.scanner-stage #reader.scanner-native video {
+  display: none !important;
+}

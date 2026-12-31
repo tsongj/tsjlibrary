@@ -1,0 +1,10 @@
+{
+  "appId": "io.github.tsongj.tsjlibrary",
+  "appName": "家庭藏书盘点",
+  "webDir": "www",
+  "plugins": {
+    "CapacitorHttp": {
+      "enabled": true
+    }
+  }
+}

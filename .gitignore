@@ -7,6 +7,25 @@ Thumbs.db
 .idea/
 .vscode/
 
+# ---------- Capacitor / Node（跨平台 App 改造新增） ----------
+# Node 依赖与同步产物
+node_modules/
+www/
+
+# Android：保留 android/ 工程配置以便云端构建，仅忽略编译产物
+android/app/build/
+android/build/
+android/.gradle/
+android/local.properties
+
+# iOS：保留 ios/ 工程配置，忽略依赖与产物
+ios/App/Pods/
+ios/App/Podfile.lock
+ios/App/App/public/
+ios/App/App/capacitor.config.json
+ios/App/output/
+ios/App/.gradle/
+
 # Bubblewrap / TWA 本地构建产物（由 twa-manifest.json 生成，无需入库）
 /app/
 /gradle/
