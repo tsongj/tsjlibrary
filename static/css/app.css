@@ -456,10 +456,15 @@ body {
 }
 
 /* ---------- Capacitor 原生（ML Kit）扫码：原生相机渲染在 WebView 之下 ---------- */
-/* 关键：startScan() 时相机在 WebView 背后，任何可见/不透明元素都会遮住画面。
-   官方做法是整个 body 隐藏，仅让扫码弹层重新可见；同时扫码弹层与取景容器必须透明。 */
+/* startScan() 时插件会把原生相机预览加到 WebView 之下，并自动把 WebView 背景设为透明。
+   但网页自身仍会绘制：body 的 background 会被“传播”到整个文档画布（canvas），
+   即使 body 设了 visibility:hidden，画布依旧被 body 的背景色填满 → 相机被这层浅色底
+   (#EEF3F9) 盖住，表现为扫码时一片白底。因此必须让 html 与 body 背景都透明，
+   并整体隐藏页面内容，仅保留扫码弹层（官方 CSS 范式）。 */
+html.barcode-scanner-active,
 body.barcode-scanner-active {
   visibility: hidden;
+  background: transparent !important;
 }
 body.barcode-scanner-active .scanner {
   visibility: visible;

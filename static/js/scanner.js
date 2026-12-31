@@ -200,7 +200,9 @@ window.ScanEngine = class ScanEngine {
       if (pick && pick.rawValue) this._emit(pick.rawValue);
     });
 
-    // 让 WebView 透出底层原生相机
+    // 让 WebView 透出底层原生相机。html 与 body 都要加：
+    // body 的背景会传播到整个文档 canvas，只隐藏 body 仍会留下浅色底遮住相机。
+    document.documentElement.classList.add('barcode-scanner-active');
     document.body.classList.add('barcode-scanner-active');
     const el = document.getElementById(this.elementId);
     if (el) el.classList.add('scanner-native');
@@ -231,6 +233,7 @@ window.ScanEngine = class ScanEngine {
       } catch (e) {}
       this._barcodeListener = null;
     }
+    document.documentElement.classList.remove('barcode-scanner-active');
     document.body.classList.remove('barcode-scanner-active');
     const el = document.getElementById(this.elementId);
     if (el) el.classList.remove('scanner-native');
