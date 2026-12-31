@@ -18,6 +18,8 @@ createApp({
       torchSupported: false,
       busy: false,
       saving: false,
+      loading: false,          // 「正在联网中」加载态：无论成败都必须在 finally 中关闭
+      diag: '',                // 诊断提示条：各数据源真实状态（HTTP 码 / 超时 / 未匹配）
       statusText: '将图书背面 ISBN 条码对准取景框',
       sessionCount: 0,
       totalBooks: 0,
@@ -54,6 +56,7 @@ createApp({
     /* ---------- 扫码 ---------- */
     async openScan() {
       this.scanOpen = true;
+      this.diag = '';
       this.statusText = '将图书背面 ISBN 条码对准取景框';
       await this.$nextTick();
       try {
@@ -107,7 +110,21 @@ createApp({
     async handleIsbn(isbn) {
       if (this.busy) return;
       this.busy = true;
+      this.loading = true;
+      this.diag = '';
       this.engine.pause();
+
+      // 全局兜底总超时：即便查询链路内部异常卡死，最长 8 秒也一定解除加载态
+      let watchdogFired = false;
+      const WATCHDOG_MS = 8000;
+      let watchdogTimer = null;
+      const watchdog = new Promise((resolve) => {
+        watchdogTimer = setTimeout(() => {
+          watchdogFired = true;
+          resolve({ book: null, source: null, errors: ['总超时：已等待超过 ' + (WATCHDOG_MS / 1000) + ' 秒，已强制结束查询'] });
+        }, WATCHDOG_MS);
+      });
+
       try {
         const exists = await BookDB.findByIsbn(isbn);
 
@@ -123,8 +140,17 @@ createApp({
 
         if (!exists) {
           this.statusText = '联网查询中：' + isbn + ' …';
-          const res = await BookLookup.lookup(isbn);
-          this.fillForm(isbn, res.book);
+          const query = BookLookup.lookup(isbn).catch((e) => ({
+            book: null, source: null, errors: ['查询异常：' + ((e && e.message) || e)],
+          }));
+          const res = (await Promise.race([query, watchdog])) || { book: null, source: null, errors: [] };
+          if (res.book) {
+            this.fillForm(isbn, res.book);
+          } else {
+            this.fillForm(isbn, null);
+            const errs = (res.errors && res.errors.length) ? res.errors.join(' / ') : '全部数据源均无结果';
+            this.diag = '未找到书籍（' + errs + '）';
+          }
         } else {
           this.fillFormFromBook(exists);
         }
@@ -150,7 +176,14 @@ createApp({
       } catch (e) {
         this.err('查询失败：' + (e && e.message || e));
       } finally {
+        // 强制关闭「正在联网中」加载态：成功、失败、超时都必须走到这里
+        clearTimeout(watchdogTimer);
+        this.loading = false;
         this.busy = false;
+        if (watchdogFired && !this.diag) this.diag = '未找到书籍（总超时：已等待超过 8 秒，已强制结束查询）';
+        if (!this.diag && /^联网查询中/.test(this.statusText)) {
+          this.statusText = '将图书背面 ISBN 条码对准取景框';
+        }
         this.scheduleResume();
       }
     },

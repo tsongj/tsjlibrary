@@ -41,7 +41,9 @@
              class="w-14 h-20 object-cover rounded bg-slate-100 shrink-0" onerror="this.style.display='none'">
         <div v-else class="w-14 h-20 rounded bg-slate-100 flex items-center justify-center text-3xl shrink-0">📕</div>
         <div class="min-w-0 text-sm">
-          <p class="text-slate-600">{{ statusText }}</p>
+          <p class="text-slate-600">
+            <span v-if="loading" class="inline-block align-middle w-3 h-3 mr-1 rounded-full border-2 border-[#1976D2] border-t-transparent animate-spin"></span>{{ statusText }}
+          </p>
           <p class="text-slate-400 mt-1">
             本次已录 <b class="text-[#1976D2] text-base">{{ sessionCount }}</b> 本 ·
             书架共 <b class="text-[#1976D2] text-base">{{ totalBooks }}</b> 本
@@ -105,10 +107,21 @@
 
     <!-- 底部三个通栏大按钮 -->
     <div class="flex flex-col gap-3">
-      <button class="btn btn-green" @click="openScan">扫一扫</button>
+      <button class="btn btn-green" :disabled="loading" @click="openScan">扫一扫</button>
       <button class="btn btn-blue" :disabled="saving" @click="save">{{ saving ? '保存中…' : '保存' }}</button>
       <a class="btn btn-blue" href="./shelf.html">查看已录入书籍</a>
     </div>
+
+    <!-- 诊断提示条：查不到书时展示每个数据源的真实状态（HTTP 码 / 超时 / 未匹配） -->
+    <section v-if="diag" class="card">
+      <div class="flex items-start gap-2">
+        <span class="text-base leading-5 shrink-0">🩺</span>
+        <div class="min-w-0 text-xs text-slate-500 break-words">
+          <p class="font-medium text-slate-600 mb-0.5">诊断信息（各数据源本次返回状态）</p>
+          <p>{{ diag }}</p>
+        </div>
+      </div>
+    </section>
   </main>
 
   <!-- 全屏扫码 -->
